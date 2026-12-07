@@ -13,6 +13,9 @@ func L(_ en: String, _ sk: String) -> String {
     UserDefaults.standard.string(forKey: "lang") == "sk" ? sk : en
 }
 
+/// PWKEY_DEMO=1: ukážkový režim pre screenshot do README – bez Arduina a pomocného procesu.
+let demoMode = ProcessInfo.processInfo.environment["PWKEY_DEMO"] == "1"
+
 // MARK: - pomocný proces
 
 final class Backend: @unchecked Sendable {  // stav mení len sériová fronta `queue`
@@ -23,7 +26,10 @@ final class Backend: @unchecked Sendable {  // stav mení len sériová fronta `
     private let queue = DispatchQueue(label: "pwkey.backend")
 
     func request(_ obj: [String: Any]) async -> [String: Any] {
-        await withCheckedContinuation { cont in
+        if demoMode {
+            return ["ok": true, "connected": true, "msg": L("Arduino connected", "Arduino pripojené") + " (cu.usbmodem101)"]
+        }
+        return await withCheckedContinuation { cont in
             queue.async { cont.resume(returning: self.requestSync(obj)) }
         }
     }
@@ -410,7 +416,16 @@ struct ContentView: View {
             statusText = connected == true ? L("Arduino connected", "Arduino pripojené") : statusText
             result = nil
         }
-        .onAppear { focus = user.isEmpty ? .user : .password }
+        .onAppear {
+            focus = user.isEmpty ? .user : .password
+            if demoMode {
+                focus = nil
+                password = "Il1|O0#x-Demo42!"
+                command = "sudo softwareupdate --list"
+                result = (true, L("Typed: user “admin” + Tab + password (16 characters) + Enter.",
+                                  "Napísané: meno „admin“ + Tab + heslo (16 znakov) + Enter."))
+            }
+        }
         .task { await pollStatus() }
     }
 
@@ -595,6 +610,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         signal(SIGPIPE, SIG_IGN)  // zápis do skončeného pomocného procesu nesmie zhodiť appku
+        // PWKEY_DEMO=1 PWKEY_SNAPSHOT=cesta.png: okno sa samo odfotí do PNG a appka skončí
+        if demoMode, let out = ProcessInfo.processInfo.environment["PWKEY_SNAPSHOT"] {
+            NSApp.activate(ignoringOtherApps: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                NSApp.windows.first { $0.title == "pwkey" }?.makeKeyAndOrderFront(nil)
+                NSApp.windows.first { $0.title == "pwkey" }?.makeFirstResponder(nil)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                if let win = NSApp.windows.first(where: { $0.isVisible && $0.title == "pwkey" }),
+                   let view = win.contentView?.superview {  // vrátane titulku okna
+                    view.layoutSubtreeIfNeeded()
+                    if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                        view.cacheDisplay(in: view.bounds, to: rep)
+                        Self.writeFramed(rep, to: out)
+                    }
+                }
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
+    /// Okno so zaoblenými rohmi a tieňom na priehľadnom pozadí (pre README).
+    static func writeFramed(_ rep: NSBitmapImageRep, to path: String) {
+        let w = CGFloat(rep.pixelsWide), h = CGFloat(rep.pixelsHigh)
+        let pad: CGFloat = 80, radius: CGFloat = 24
+        guard let out = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(w + 2 * pad), pixelsHigh: Int(h + 2 * pad),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: out)
+        let rect = NSRect(x: pad, y: pad, width: w, height: h)
+        let clip = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.45)
+        shadow.shadowBlurRadius = 50
+        shadow.shadowOffset = NSSize(width: 0, height: -16)
+        shadow.set()
+        NSColor.windowBackgroundColor.setFill()
+        clip.fill()
+        NSShadow().set()
+        clip.addClip()
+        rep.draw(in: rect)
+        NSColor.white.withAlphaComponent(0.12).setStroke()
+        clip.lineWidth = 2
+        clip.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+        try? out.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

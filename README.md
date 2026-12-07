@@ -1,223 +1,255 @@
-# pwkey: heslo z Macu napíše Arduino Due ako USB klávesnica
+<div align="center">
 
-Skopíruješ heslo (napr. LAPS heslo z Intune) na Macu a stlačíš klávesovú skratku.
-Arduino Due ho napíše na cieľovom PC ako klávesnica, znak po znaku a bez preklepov
-v `I l 1 |`.
+# pwkey
 
-```
- ┌──────────┐  USB            ┌─────────────────────────┐            USB  ┌──────────────┐
- │   Mac    │────────────────▶│ PROGRAMMING   NATIVE    │────────────────▶│ cieľový Mac  │
- │ pwkey.py │  serial 115200  │ port       Due  port    │  HID klávesnica │ (alebo PC)   │
- └──────────┘                 └─────────────────────────┘                 └──────────────┘
-```
+**Type passwords from your Mac on another computer, through an Arduino Due acting as a USB keyboard.**
 
-* **Programming port** (bližšie k napájaciemu konektoru) → **Mac**
-* **Native port** (bližšie k resetu) → **cieľový Mac** (ten, kde zadávaš heslo)
+No more squinting at `I l 1 |` in a long random password. Paste it into a window
+on your Mac, click Type, and the Arduino types it on the other computer, key by key.
 
-Heslo je len v RAM Arduina a po napísaní sa hneď prepíše nulami. Do flash sa nič
-neukladá. Mac skript po úspešnom odoslaní vymaže heslo zo schránky.
+[🇸🇰 Slovenská verzia](README.sk.md)
 
-## Obsah
+<img src="docs/pwkey-app.png" alt="The pwkey app window" width="640">
 
-| Súbor | Čo to je |
-|---|---|
-| `firmware/pwkey/pwkey.ino` | firmware pre Arduino Due |
-| `firmware/pwkey/layouts.h` | tabuľky rozložení klávesnice (vygenerované) |
-| `mac/pwkey.py` | Mac klient, len štandardný Python bez `pip install` |
-| `mac/app/`, `mac/build_app.sh` | okno **pwkey.app** (dvojklik, vyplníš meno a heslo, Napísať) |
-| `tools/gen_layouts.py` | generátor `layouts.h` (US / SK / CZ) |
-| `tools/mac_layout_dump.py` | vypíše macOS rozloženie klávesnice (zdroj pre `MACSK`) |
-| `tests/` | testy bez hardvéru (simulácia firmvéru + modely rozložení macOS a Windows) |
+</div>
 
 ---
 
-## 1. Nahratie firmvéru do Due
+## Why
 
-1. Arduino IDE → **Boards Manager** → nainštaluj **„Arduino SAM Boards (32-bits ARM Cortex-M3)“**.
-2. Netreba žiadnu knižnicu. USB klávesnica je priamo v projekte (`pwk_keyboard.h`).
-3. Otvor `firmware/pwkey/pwkey.ino`.
-4. Doska: **Arduino Due (Programming Port)**. Port: `/dev/cu.usbmodem…` (Programming port).
-5. **Upload**.
+You manage many computers. Each has its own random local admin password (for example
+local admin passwords managed in **Microsoft Intune**) that rotates regularly and is full of
+characters that are easy to misread: `I` `l` `1` `|` `O` `0`. Typing those by hand at a
+login window is slow and error-prone.
 
-> ⚠️ Programming port nikdy neotváraj na **1200 baud**: Due by si vymazal flash.
-> Skript používa vždy 115200.
+pwkey turns an **Arduino Due** into a USB keyboard that your Mac controls. Whatever you send
+from the Mac gets typed on the target computer, exactly, with the right keyboard layout.
 
-## 2. Okno pwkey.app (najjednoduchšie)
+## Features
+
+- 🖥️ **Mac app**: fill in user and password, press Enter. Send both, or just the user, or just the password.
+- ⌨️ **Configurable keys**: Tab, Enter or nothing between user and password, and at the end.
+- 🧾 **Text and commands**: type long, multi-line text such as a Terminal command (up to 2000 characters).
+- ⭐ **Remembers things**: recently used user names and saved commands, editable in Settings.
+- 🔤 **Correct characters on the target**: layouts for macOS Slovak, Windows Slovak, Czech and US, plus an Alt+Numpad fallback for unknown layouts.
+- 🔠 **Caps Lock handling**: the Arduino reads the target's Caps Lock LED and turns it off before typing.
+- ⚡ **Instant repeat**: the app keeps the connection open, so the next password types immediately.
+- 🔒 **Nothing stored on the device**: the password lives only in the Arduino's RAM and is wiped after typing.
+- 🌍 **English or Slovak UI**: English by default, switch in Settings.
+- 🧪 **Tested without hardware**: the firmware is compiled and simulated on the Mac.
+
+## How it works
+
+```
+ ┌──────────────┐   USB        ┌──────────────────────────────┐        USB   ┌──────────────────┐
+ │  Your Mac    │─────────────▶│ PROGRAMMING          NATIVE  │─────────────▶│  Target computer │
+ │  pwkey.app   │ serial 115200│ port      Arduino Due   port │ USB keyboard │  (Mac or PC)     │
+ └──────────────┘              └──────────────────────────────┘              └──────────────────┘
+```
+
+- **Programming port** (next to the power jack) → **your Mac**
+- **Native port** (next to the reset button) → **the target computer**, where the password is needed
+
+A USB keyboard sends *key positions*, not characters. pwkey translates every character into
+the key presses that produce it on the **target's** keyboard layout, including Shift, Option
+or AltGr where needed.
+
+## What you need
+
+| | |
+|---|---|
+| Hardware | Arduino Due, two micro-USB cables. Optional: a push button between pin 2 and GND |
+| Mac | macOS 14 or newer, Xcode Command Line Tools (`xcode-select --install`) |
+| Firmware | Arduino IDE with **Arduino SAM Boards (32-bits ARM Cortex-M3)** |
+
+No extra Python packages or Arduino libraries are needed.
+
+## Quick start
+
+### 1. Flash the firmware
+
+1. Arduino IDE → **Boards Manager** → install **Arduino SAM Boards (32-bits ARM Cortex-M3)**.
+2. Open `firmware/pwkey/pwkey.ino`.
+3. Board: **Arduino Due (Programming Port)**. Port: the `/dev/cu.usbmodem…` of the Programming port.
+4. Click **Upload**.
+
+> [!WARNING]
+> Never open the Due's Programming port at **1200 baud**: that erases its flash.
+> pwkey always uses 115200.
+
+### 2. Build and install the app
 
 ```bash
 mac/build_app.sh
 ```
 
-Zostaví `pwkey.app` a dá ju do `~/Applications` (nájdeš ju cez Spotlight, dá sa pretiahnuť
-do Docku). Treba len Xcode Command Line Tools. Po zmene `pwkey.py` spusti skript znova.
+This builds `pwkey.app` and installs it into `~/Applications`. Find it with Spotlight or drag
+it to the Dock. Run the script again after changing `mac/pwkey.py`.
 
-* Dvojklikom otvoríš okno s poľami **Meno** a **Heslo**.
-* **Jazyk okna:** predvolene angličtina. Na slovenčinu prepneš v **pwkey → Settings…** (⌘,)
-  na záložke General → Language / Jazyk. Zmena platí hneď. Nižšie sú názvy ovládacích
-  prvkov uvedené po slovensky, v angličtine sú to User, Password, User only, Password only,
-  Between user and password, At the end, Target, Text or command, Saved, Save a Type text.
-* **Meno + heslo** (alebo Enter v okne) napíše oboje. **Len meno** a **Len heslo** napíšu
-  len jedno pole.
-* **Medzi menom a heslom:** Tab, Enter alebo nič. Pri Enteri sa pred heslom chvíľu počká,
-  aby sa cieľ stihol prepnúť na ďalšie pole.
-* **Na konci:** Enter, Tab alebo nič. Platí aj pre Len meno a Len heslo.
-* **Cieľ:** rozloženie klávesnice cieľového počítača.
-* Na cieľovom Macu klikni do poľa pre meno (alebo pre heslo, ak posielaš len heslo)
-  a v okne stlač tlačidlo alebo Enter.
-* **Uložené mená:** každé odoslané meno si okno zapamätá a vyberieš ho šípkou vedľa poľa
-  Meno. Zoznam upravíš v **pwkey → Settings…** (⌘,), záložka Names / Mená: pridať, zmazať, presunúť ťahaním.
-* Okno si pamätá aj voľby Tab/Enter a rozloženie.
-* Polia sa po odoslaní **nemažú**, takže to isté môžeš poslať znova alebo len prepísať heslo.
-  Heslo sa nikam neukladá: po zatvorení okna zmizne.
-* **Text alebo príkaz** (spodná časť okna): sem napíš alebo vlož dlhší text, napr. príkaz
-  do Terminálu na cieľovom Macu, a stlač **Napísať text** (⌘↩).
-  * Každý riadok končí Enterom. **Na konci Enter (spustiť)** určuje, či sa Enter stlačí
-    aj po poslednom riadku.
-  * Max. 2000 znakov, len ASCII (bez diakritiky). Prázdne riadky sa vynechajú.
-    Píše sa rýchlosťou cca 10–15 znakov za sekundu.
-  * **Uložiť** (hviezdička) pridá príkaz do zoznamu, **Uložené** ho vráti do poľa.
-    Zoznam upravíš v Settings… (⌘,) na záložke Commands / Príkazy. Ukladá sa bez šifrovania,
-    takže doň nedávaj príkazy s heslami.
-  * Pole nemení úvodzovky ani pomlčky, príkaz sa napíše presne tak, ako je.
-* Okno ikonou oka ukáže heslo písmom, v ktorom sa dajú rozlíšiť `l I 1 |`.
-* Zelená bodka znamená, že je Arduino pripojené. Okno drží spojenie otvorené, takže sa
-  Arduino medzi heslami nereštartuje a ďalšie heslo sa napíše hneď.
-* **Kým je okno otvorené, port je obsadený.** Arduino IDE (nahrávanie firmvéru) ani
-  `pwkey.py` v termináli sa k nemu nedostanú, kým okno nezavrieš.
+### 3. Type a password
 
-## 3. Mac klient v termináli
+1. Connect the Programming port to your Mac and the Native port to the target computer.
+2. Open **pwkey**. The green dot means the Arduino is connected.
+3. Fill in **User** and **Password**.
+4. On the target computer, click into the user name field.
+5. In pwkey, press **Enter** (or click **User + password**).
 
-```bash
-chmod +x mac/pwkey.py
-```
+## The app
 
-Over spojenie (Arduino stačí mať zapojené do Macu):
-
-```bash
-python3 mac/pwkey.py --ping
-```
-
-### Bežné použitie
-
-1. V Intune skopíruj heslo (⌘C).
-2. Na cieľovom PC klikni do poľa pre heslo.
-3. Na Macu spusti:
-
-```bash
-python3 mac/pwkey.py
-```
-
-| Prepínač | Význam |
+| Control | What it does |
 |---|---|
-| `-e`, `--enter` | po hesle stlačí Enter |
-| `-u admin` | najprv napíše meno používateľa, stlačí Tab a potom heslo |
-| `-l MACSK` / `SK` / `US` / `CZ` / `ALT` | rozloženie klávesnice **na cieľovom počítači** (predvolené `MACSK`, pozri kapitolu 4) |
-| `--arm` | napíše sa až po stlačení tlačidla na Arduine (pozri nižšie) |
-| `--spell` | len vypíše heslo po znakoch: `l = malé L`, `I = veľké i`, `\| = zvislá čiara`… |
-| `--test` | napíše všetky ASCII znaky (test rozloženia) |
-| `-d 40` | pomalšie písanie (ms medzi stlačeniami, predvolené 20) |
-| `--keep` | nemazať schránku |
-| `--notify` | macOS notifikácia s výsledkom (hodí sa pri klávesovej skratke) |
+| **User** | User name. Every name you send is remembered; pick one with the arrow next to the field. Leave empty to type only the password. |
+| **Password** | Never saved anywhere; kept only while the window is open. The eye button shows it in a font where `l I 1 \|` look different. |
+| **User only** / **Password only** | Type just that field (plus the *At the end* key). |
+| **Between user and password** | Tab, Enter or none. With Enter, pwkey waits a moment before the password so the target can switch fields. |
+| **At the end** | Tab, Enter or none, after the last field. |
+| **Target** | Keyboard layout of the target computer (see [Keyboard layouts](#keyboard-layouts)). |
+| **Text or command** | Long or multi-line text, e.g. a Terminal command. Every line ends with Enter; **Press Enter at the end (run)** controls the last one. Type it with **Type text** or ⌘↩. |
+| **Saved** / **Save** | Save a command and insert it again later. |
 
-Predvolené hodnoty sa dajú nastaviť premennými prostredia: `PWKEY_LAYOUT=US`,
-`PWKEY_ENTER=1`, `PWKEY_USER=admin`, `PWKEY_DELAY=30`, `PWKEY_PORT=/dev/cu.usbmodem…`.
-`--no-user` jednorazovo vypne `PWKEY_USER` (napíše len heslo).
+Good to know:
 
-### Klávesová skratka (aplikácia Skratky)
+- Fields are **not cleared** after sending, so you can send the same thing again or just replace the password.
+- The text field never turns quotes into “smart quotes” or `--` into a dash; commands are typed exactly.
+- Text is limited to 2000 plain ASCII characters (no accented letters) and types at about 10–15 characters per second. Empty lines are skipped.
+- **Settings** (⌘,): language (English / Slovenčina), saved user names, saved commands.
+  Saved commands are stored unencrypted, so don't save commands that contain passwords.
+- While the app is open it **holds the serial port**. Quit it before uploading firmware from
+  Arduino IDE or using the command-line client.
 
-1. **Skratky** → nová skratka → akcia **Spustiť shellový skript** (Run Shell Script).
-2. Obsah (cestu uprav podľa toho, kde máš projekt):
-   ```
-   /opt/homebrew/bin/python3 "$HOME/pwkey/mac/pwkey.py" -u admin -e --notify
-   ```
-   (`admin` nahraď menom admin účtu z Intune. Bez `-u` sa píše len heslo.)
-3. Informácie o skratke (ⓘ) → **Pridať klávesovú skratku**, napr. ⌃⌥⌘V.
+## Command-line client
 
-Postup potom je: skopírovať heslo, na cieľovom Macu kliknúť do poľa pre meno a stlačiť skratku.
-Bez `-u` klikni rovno do poľa pre heslo.
-
-## 4. Rozloženie klávesnice: dôležité
-
-USB klávesnica posiela **polohy kláves, nie znaky**. Aký znak sa objaví, rozhoduje
-rozloženie nastavené **na cieľovom počítači**. Preto treba vybrať správne `-l`:
-
-| Cieľový počítač | Prepínač |
-|---|---|
-| **Mac, slovenská klávesnica** | `-l MACSK` (predvolené, netreba písať) |
-| Windows, slovenská (SLK) | `-l SK` |
-| Windows, anglická (ENG/US) | `-l US` |
-| Windows, česká (CES) | `-l CZ` |
-| Windows, neznáme rozloženie | `-l ALT` (Alt + 0NNN na numerickej klávesnici, treba zapnutý NumLock) |
-
-* Rozloženie Macu (`MACSK`) je vygenerované priamo z macOS cez `tools/mac_layout_dump.py`
-  a uložené v `tools/macos_slovak.json`.
-* **Caps Lock sa vypína automaticky.** Arduino číta stav Caps Lock z cieľového počítača
-  a pred písaním ho vypne (pri `ALT` zapne NumLock). Ak sa to nepodarí, heslo nenapíše
-  a ohlási chybu. Hlásenie „nehlási stav Caps Lock“ znamená, že počítač stav neposlal.
-  Vtedy treba Caps Lock skontrolovať ručne.
-* Na Macu sa `\` a `|` píšu klávesou vľavo od `1`. Ak by sa na niektorom Macu objavili
-  `<` `>` namiesto `\` `|`, Mac považuje klávesnicu za ISO typ (dá sa to opraviť).
-
-**Pred ostrým nasadením otestuj** na Macu, ktorý je prihlásený a má rovnaké rozloženie:
-otvor TextEdit (Formát → Vytvoriť čistý text) a spusti
+`mac/pwkey.py` does the same from the terminal and reads the password from the clipboard.
+Its messages are in Slovak.
 
 ```bash
-python3 mac/pwkey.py --test
+python3 mac/pwkey.py --ping      # check the connection
+python3 mac/pwkey.py -u admin -e # type "admin", Tab, password from the clipboard, Enter
 ```
 
-Skript vypíše, čo sa má objaviť. Porovnaj to znak po znaku.
-
-## 5. Voliteľné: potvrdzovacie tlačidlo
-
-Tlačidlo medzi **pin 2** a **GND** (pull-up je interný). S `--arm` Arduino heslo
-prijme a LED 13 rýchlo bliká. Heslo napíše až po stlačení tlačidla, max. do 60 s.
-`Ctrl+C` na Macu ho zruší. Chráni to pred napísaním hesla do nesprávneho okna.
-
-## 6. Dobré vedieť
-
-* **Otvorenie portu Due reštartuje.** Každé spustenie skriptu preto trvá cca 2–3 s
-  a cieľový počítač zaregistruje nové USB zariadenie. Je to normálne: firmware počká
-  2,5 s, kým systém klávesnicu načíta, a až potom píše.
-* Heslá do 128 znakov, len tlačiteľné ASCII. Skript odmietne text s medzerou alebo
-  diakritikou (`--allow-space` to vypne), aby omylom nenapísal niečo iné ako heslo.
-* Ak sa na niektorom PC strácajú znaky, spomaľ písanie: `-d 40`.
-
-## Riešenie problémov
-
-| Problém | Riešenie |
+| Option | Meaning |
 |---|---|
-| `Arduino Due sa nenašlo` | do Macu má ísť **Programming** port, nie Native |
-| `target PC not connected` | Native port nie je v cieľovom PC, alebo PC ešte nenačítalo klávesnicu |
-| Zlé symboly (`+ľščť` namiesto číslic, Y↔Z) | zlé `-l`, pozri kapitolu 4 |
-| Chyba `caps lock is on and could not be turned off` | vypni Caps Lock na cieľovom počítači ručne |
-| `ALT` píše nezmysly | zapni NumLock |
-| `Port používa iný program` | zavri okno pwkey (alebo sériový monitor v Arduino IDE) |
-| Na Macu je viac Arduín | nastav `-p /dev/cu.usbmodem…` alebo `PWKEY_PORT` |
-| Chyba kompilácie `USBDevice.configured` | v `pwkey.ino` odkomentuj `#define PWKEY_NO_CONFIGURED_CHECK` |
+| `-e`, `--enter` | press Enter after the password |
+| `-u admin` | type the user name and Tab first |
+| `-l MACSK` / `SK` / `US` / `CZ` / `ALT` | layout of the target computer (default `MACSK`) |
+| `--arm` | type only after the button on the Arduino is pressed (see below) |
+| `--spell` | print the password character by character with names (in Slovak) |
+| `--test` | type all printable ASCII characters (layout test) |
+| `-d 40` | slower typing (ms between key presses, default 20) |
+| `--keep` | do not clear the clipboard afterwards |
+| `--notify` | show a macOS notification with the result |
 
-## Vývoj a testy
+Defaults can be set with environment variables: `PWKEY_LAYOUT`, `PWKEY_ENTER=1`,
+`PWKEY_USER`, `PWKEY_DELAY`, `PWKEY_PORT`. `--no-user` ignores `PWKEY_USER` once.
+
+**Keyboard shortcut:** create a shortcut in the **Shortcuts** app with a *Run Shell Script* action
+
+```
+/opt/homebrew/bin/python3 "$HOME/pwkey/mac/pwkey.py" -u admin -e --notify
+```
+
+and assign it a key combination (e.g. ⌃⌥⌘V). Then: copy the password, click into the user
+field on the target, press the shortcut.
+
+**Optional confirm button:** wire a button between **pin 2** and **GND**. With `--arm` the
+Arduino accepts the password, blinks LED 13 and types only after you press the button
+(within 60 s). This protects against typing into the wrong window.
+
+## Keyboard layouts
+
+Choose the layout that is set **on the target computer**:
+
+| Target computer | App: Target | CLI |
+|---|---|---|
+| **Mac, Slovak keyboard** | Mac – Slovak | `-l MACSK` (default) |
+| Windows, Slovak | Windows – Slovak | `-l SK` |
+| Windows, English (US) | Windows – English (US) | `-l US` |
+| Windows, Czech | Windows – Czech | `-l CZ` |
+| Windows, unknown layout | Windows – Alt codes | `-l ALT` (Alt + numpad codes, needs Num Lock) |
+
+- The macOS table is generated straight from macOS (`tools/mac_layout_dump.py` →
+  `tools/macos_slovak.json` → `tools/gen_layouts.py`). The Windows tables follow the
+  official KBDSL / KBDCZ layouts.
+- **Test before real use:** on a logged-in computer with the same layout, open a plain-text
+  editor and run `python3 mac/pwkey.py --test`. Compare the output character by character.
+- Adding another layout means adding a table to `tools/gen_layouts.py` and regenerating `layouts.h`.
+
+> [!NOTE]
+> The macOS Slovak layout has been verified on real hardware at the macOS login window.
+> The Windows tables are verified only by the simulated tests so far.
+
+## Security
+
+- The password is sent over USB serial to the Arduino, kept only in its RAM and overwritten with zeros right after typing. Nothing is written to flash.
+- The app never saves the password. It stays in memory only while the window is open.
+- The command-line client clears the clipboard after a successful send (unless `--keep`).
+- The serial port is opened exclusively, so no other program can read from or write to it at the same time.
+- Saved user names and commands are stored unencrypted in the app's preferences.
+- Like any USB keyboard, the Arduino types into whatever window has focus. Use `--arm` with a button if that worries you.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Red dot / *Arduino Due not found* | Connect the **Programming** port (not Native) to your Mac |
+| *target not connected* | The Native port is not plugged into the target, or the target has not loaded the keyboard yet |
+| Wrong symbols (`+ľščť` instead of digits, Y↔Z swapped) | Wrong **Target** layout |
+| *caps lock is on and could not be turned off* | Turn Caps Lock off on the target by hand |
+| *The computer does not report Caps Lock state* | The target did not send its LED state; check Caps Lock by hand |
+| `ALT` mode types garbage | Turn Num Lock on |
+| *The port is in use by another program* | Quit the pwkey app (or the Arduino IDE serial monitor) |
+| Characters get lost | Type slower: `-d 40` |
+| `<` `>` appear instead of `\` `\|` on a Mac | macOS treats the keyboard as ISO; open an issue |
+| Compile error about `USBDevice.configured` | Uncomment `#define PWKEY_NO_CONFIGURED_CHECK` in `pwkey.ino` |
+
+## Development
 
 ```bash
-python3 tools/gen_layouts.py   # po úprave rozložení pregeneruje layouts.h
-python3 tests/test_all.py      # 27 testov, netreba žiadny hardvér (potrebuje clang++)
+python3 tests/test_all.py      # 27 tests, no hardware needed (uses clang++)
+python3 tools/gen_layouts.py   # regenerate firmware/pwkey/layouts.h after changing layouts
 ```
 
-Testy skompilujú firmware na Macu so stubmi Arduino API. HID reporty potom
-dekódujú modelom rozložení (macOS podľa UCKeyTranslate, Windows SK/CZ podľa KBDSL/KBDCZ). Pre
-všetkých 95 ASCII znakov v MACSK, US, SK, CZ aj ALT režime overia, že vyjde presne
-pôvodný text. Overujú tiež, že heslo nezostane v RAM. Mac klienta testujú
-end-to-end cez pseudo-terminál.
+The tests compile the firmware on the Mac against stubbed Arduino APIs, feed it commands and
+decode the resulting HID reports with models of each keyboard layout. For all 95 printable
+ASCII characters in every layout they check that exactly the original text comes out. They
+also check Caps Lock handling, that the password does not stay in RAM, and the Mac client
+end to end over a pseudo-terminal.
 
-Protokol (serial 115200, riadky):
+Regenerate the screenshot (uses demo data, needs no Arduino):
+
+```bash
+mac/build_app.sh && PWKEY_DEMO=1 PWKEY_SNAPSHOT="$PWD/docs/pwkey-app.png" \
+  build/pwkey.app/Contents/MacOS/pwkey -lang en -user admin
+```
+
+### Project layout
+
+| Path | What it is |
+|---|---|
+| `firmware/pwkey/pwkey.ino` | Arduino Due firmware |
+| `firmware/pwkey/pwk_keyboard.h` | USB HID keyboard that also reads the Caps/Num Lock LEDs |
+| `firmware/pwkey/layouts.h` | keyboard layout tables (generated) |
+| `mac/pwkey.py` | command-line client and the app's helper process (Python standard library only) |
+| `mac/app/` | SwiftUI source of pwkey.app |
+| `mac/build_app.sh` | builds and installs pwkey.app |
+| `tools/` | layout generator and macOS layout dump |
+| `tests/` | hardware-free tests |
+
+### Serial protocol
+
+115200 baud, one command per line, text as hex:
 
 ```
-PING                                 -> PONG pwkey 1.2
-TYPE <US|SK|CZ|MACSK|ALT> <0|1> <ms> <hex> -> OK <n>        (0|1 = Enter)
-ARM  <US|SK|CZ|MACSK|ALT> <0|1> <ms> <hex> -> ARMED ... OK <n> | TIMEOUT | CANCELLED
+PING                                       -> PONG pwkey 1.2
+TYPE <US|SK|CZ|MACSK|ALT> <0|1> <ms> <hex> -> OK <n> [CAPSOFF] [NUMON] [NOLEDS]   (0|1 = Enter)
+ARM  <US|SK|CZ|MACSK|ALT> <0|1> <ms> <hex> -> ARMED … OK <n> | TIMEOUT | CANCELLED
 TEST <US|SK|CZ|MACSK|ALT> <ms>             -> OK 95
 CANCEL
 ```
 
-## Licencia
+The app talks to `mac/pwkey.py --serve` with one JSON object per line
+(`{"op": "status"}`, `{"op": "type", …}`, `{"op": "text", …}`), which keeps the serial port open.
 
-MIT, pozri [LICENSE](LICENSE).
+## License
+
+[MIT](LICENSE)
