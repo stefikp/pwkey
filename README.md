@@ -68,26 +68,39 @@ No extra Python packages or Arduino libraries are needed.
 
 ## Quick start
 
-**Easiest:** download `pwkey-X.Y-macos.zip` from the
-[latest release](https://github.com/stefikp/pwkey/releases/latest), move **pwkey.app** to
-Applications and open it. The app is not notarized by Apple, so the first time go to
-**System Settings → Privacy & Security → Open Anyway** (or run
-`xattr -dr com.apple.quarantine /Applications/pwkey.app`). The app needs `python3` from the
-Xcode Command Line Tools; if it is missing, run `xcode-select --install`. Then flash the Arduino from
-**Settings → General → Upload to Arduino…** (needs Arduino IDE) and continue with
-[step 3](#3-type-a-password).
+**Easiest: the ready-made app.** It also puts the firmware on the Arduino for you, so you never
+have to open Arduino IDE.
+
+1. Download `pwkey-X.Y-macos.zip` from the [latest release](https://github.com/stefikp/pwkey/releases/latest),
+   unzip it and move **pwkey.app** to **Applications**.
+2. Open it. The app is not notarized by Apple, so the first time go to
+   **System Settings → Privacy & Security → Open Anyway** (or run
+   `xattr -dr com.apple.quarantine /Applications/pwkey.app`).
+3. If macOS says `python3` is missing, run `xcode-select --install` (Xcode Command Line Tools).
+4. Install [Arduino IDE](https://www.arduino.cc/en/software). Just install it: pwkey uses the
+   `arduino-cli` inside it and adds the Arduino Due board package by itself the first time.
+5. Connect the Due's **Programming port** to your Mac and in pwkey click
+   **Settings → General → Upload to Arduino…**. It compiles the firmware bundled in the app,
+   uploads it and checks it (about a minute; the first time a few more minutes for the board
+   package). This works with a brand-new, empty Due too.
+6. Continue with [step 3](#3-type-a-password).
+
+Later firmware updates work the same way: when a new app version brings new firmware, an orange
+bar offers **Upload to Arduino** (see [Updates](#updates)).
 
 To build everything yourself from source, follow these steps:
 
 ### 1. Flash the firmware
+
+Skip this if you use pwkey.app: it does it for you (see above). Manually in Arduino IDE:
 
 1. Arduino IDE → **Boards Manager** → install **Arduino SAM Boards (32-bits ARM Cortex-M3)**.
 2. Open `firmware/pwkey/pwkey.ino`.
 3. Board: **Arduino Due (Programming Port)**. Port: the `/dev/cu.usbmodem…` of the Programming port.
 4. Click **Upload**.
 
-Once pwkey.app is installed, it can do this for you: **Settings → General → Upload to Arduino…**
-(or `python3 mac/pwkey.py --flash`). It uses the `arduino-cli` that comes with Arduino IDE
+Or let pwkey do it: **Settings → General → Upload to Arduino…** in the app, or
+`python3 mac/pwkey.py --flash`. It uses the `arduino-cli` that comes with Arduino IDE
 and installs the SAM board package if it is missing.
 
 > [!WARNING]

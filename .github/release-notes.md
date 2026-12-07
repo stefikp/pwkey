@@ -12,8 +12,10 @@
    xattr -dr com.apple.quarantine /Applications/pwkey.app
    ```
 3. pwkey needs `python3` from the Xcode Command Line Tools. If it is missing, run `xcode-select --install`.
-4. Flash the Arduino Due from the app: **Settings → General → Upload to Arduino…**
-   (needs [Arduino IDE](https://www.arduino.cc/en/software)).
+4. Install [Arduino IDE](https://www.arduino.cc/en/software) (just install it, no need to open it).
+5. Connect the Due's Programming port and click **Settings → General → Upload to Arduino…**.
+   pwkey compiles the bundled firmware, adds the Due board package if needed and uploads it.
+   No separate firmware download; works with a new, empty Due too.
 
 Updating: when a new version is out, pwkey shows a **Download** button that opens this page.
 Replace the old pwkey.app with the new one.

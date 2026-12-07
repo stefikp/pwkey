@@ -2,13 +2,26 @@
 
 [**⬇ Stiahnuť aplikáciu**](https://github.com/stefikp/pwkey/releases/latest) · [🇬🇧 English version](README.md)
 
-**Najjednoduchšie:** stiahni `pwkey-X.Y-macos.zip` z [najnovšieho vydania](https://github.com/stefikp/pwkey/releases/latest),
-presuň **pwkey.app** do Aplikácií a otvor ju. Aplikácia nie je notarizovaná Apple, preto ju pri
-prvom otvorení povoľ v **Nastavenia systému → Súkromie a bezpečnosť → Napriek tomu otvoriť**
-(alebo `xattr -dr com.apple.quarantine /Applications/pwkey.app`). Aplikácia potrebuje `python3`
-z Xcode Command Line Tools; ak chýba, nainštaluj ho cez `xcode-select --install`. Firmvér do Arduina potom
-nahráš v **Settings → General → Upload to Arduino…** (treba Arduino IDE). Ďalej pokračuj
-kapitolou 2. Ak chceš všetko zostaviť sám zo zdrojákov, postupuj od kapitoly 1.
+**Najjednoduchšie: hotová aplikácia.** Firmvér do Arduina nahrá sama, Arduino IDE nemusíš
+ani otvoriť.
+
+1. Stiahni `pwkey-X.Y-macos.zip` z [najnovšieho vydania](https://github.com/stefikp/pwkey/releases/latest),
+   rozbaľ ho a presuň **pwkey.app** do **Aplikácií**.
+2. Otvor ju. Aplikácia nie je notarizovaná Apple, preto ju pri prvom otvorení povoľ v
+   **Nastavenia systému → Súkromie a bezpečnosť → Napriek tomu otvoriť**
+   (alebo `xattr -dr com.apple.quarantine /Applications/pwkey.app`).
+3. Ak macOS hlási, že chýba `python3`, spusti `xcode-select --install` (Xcode Command Line Tools).
+4. Nainštaluj [Arduino IDE](https://www.arduino.cc/en/software). Stačí ho nainštalovať: pwkey
+   použije `arduino-cli`, ktoré je v ňom, a balík pre Arduino Due si pri prvom nahrávaní doinštaluje sám.
+5. Pripoj **Programming port** Due do Macu a v pwkey klikni **Settings → General → Upload to Arduino…**
+   (Nahrať do Arduina). Skompiluje firmvér pribalený v appke, nahrá ho a overí (cca minúta,
+   prvýkrát o pár minút dlhšie kvôli balíku pre Due). Funguje aj s úplne novým, prázdnym Due.
+6. Pokračuj kapitolou 2 (okno pwkey.app) – zostavovanie cez `build_app.sh` preskoč.
+
+Nový firmvér neskôr nahráš rovnako: keď ho prinesie nová verzia appky, oranžový pruh v okne
+ponúkne **Nahrať do Arduina** (viď [Nová verzia](#nová-verzia)).
+
+Ak chceš všetko zostaviť sám zo zdrojákov, postupuj od kapitoly 1.
 
 <p align="center"><img src="docs/pwkey-app.png" alt="Okno pwkey" width="560"></p>
 
@@ -45,13 +58,15 @@ neukladá. Mac skript po úspešnom odoslaní vymaže heslo zo schránky.
 
 ## 1. Nahratie firmvéru do Due
 
+Ak používaš pwkey.app, preskoč to: urobí to za teba (viď vyššie). Ručne v Arduino IDE:
+
 1. Arduino IDE → **Boards Manager** → nainštaluj **„Arduino SAM Boards (32-bits ARM Cortex-M3)“**.
 2. Netreba žiadnu knižnicu. USB klávesnica je priamo v projekte (`pwk_keyboard.h`).
 3. Otvor `firmware/pwkey/pwkey.ino`.
 4. Doska: **Arduino Due (Programming Port)**. Port: `/dev/cu.usbmodem…` (Programming port).
 5. **Upload**.
 
-Keď už máš nainštalovanú pwkey.app, urobí to za teba: **Settings → General → Upload to Arduino…**
+Alebo to nechaj na pwkey: **Settings → General → Upload to Arduino…** v appke
 (alebo `python3 mac/pwkey.py --flash`). Použije `arduino-cli` z Arduino IDE a chýbajúci balík
 SAM Boards doinštaluje.
 

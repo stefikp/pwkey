@@ -577,11 +577,22 @@ class TestMacScript(unittest.TestCase):
                 import json, os, sys
                 a = [x for x in sys.argv[1:]]
                 open({str(log)!r}, "a").write(" ".join(a) + "\\n")
-                if "board" in a:
+                sam = os.path.exists({str(Path(tmp) / "sam")!r})
+                if "core" in a and "list" in a:
+                    plat = [{{"id": "arduino:avr", "installed_version": "1.8.6"}}]
+                    if sam:
+                        plat.append({{"id": "arduino:sam", "installed_version": "1.6.12"}})
+                    print(json.dumps({{"platforms": plat}}))
+                elif "core" in a and "install" in a:
+                    open({str(Path(tmp) / "sam")!r}, "w").close()
+                elif "board" in a:
+                    # bez balíka SAM arduino-cli Due nepozná (žiadne fqbn), len VID/PID
+                    due = {{"port": {{"address": {port!r},
+                                      "properties": {{"vid": "0x2341", "pid": "0x003D"}}}}}}
+                    if sam:
+                        due["matching_boards"] = [{{"fqbn": "arduino:sam:arduino_due_x_dbg"}}]
                     print(json.dumps({{"detected_ports": [
-                        {{"port": {{"address": "/dev/cu.Bluetooth"}}}},
-                        {{"matching_boards": [{{"fqbn": "arduino:sam:arduino_due_x_dbg"}}],
-                         "port": {{"address": {port!r}}}}}]}}))
+                        {{"port": {{"address": "/dev/cu.Bluetooth", "properties": {{}}}}}}, due]}}))
                 elif "compile" in a and os.environ.get("FAKE_COMPILE_FAIL"):
                     print("pwkey.ino:1: error: boom"); sys.exit(1)
                 """))
@@ -591,6 +602,8 @@ class TestMacScript(unittest.TestCase):
                 got = pwkey.flash_firmware(ROOT / "firmware/pwkey")
                 self.assertEqual(got, (port, "1.2"))
                 calls = log.read_text()
+                # čerstvé Arduino IDE: najprv sa doinštaluje balík SAM, až potom hľadá Due
+                self.assertLess(calls.index("core install arduino:sam"), calls.index("board list"))
                 self.assertIn("compile --fqbn arduino:sam:arduino_due_x_dbg", calls)
                 self.assertIn(f"upload --fqbn arduino:sam:arduino_due_x_dbg -p {port}", calls)
 
@@ -601,6 +614,7 @@ class TestMacScript(unittest.TestCase):
                 self.assertTrue(resp["ok"], resp)
                 self.assertEqual(resp["fw"], "1.2")
                 self.assertEqual(resp["msg"], "Firmware 1.2 uploaded to the Arduino.")
+                self.assertEqual(log.read_text().count("core install"), 1)  # druhýkrát už nie
 
                 os.environ["FAKE_COMPILE_FAIL"] = "1"
                 with self.assertRaises(pwkey.PwkeyError) as cm:

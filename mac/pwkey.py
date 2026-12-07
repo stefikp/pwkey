@@ -308,6 +308,35 @@ def _run(cmd, timeout):
     return res.returncode, (res.stdout + res.stderr).strip()
 
 
+DUE_USB_ID = ("0x2341", "0x003d")  # Arduino Due Programming port (VID, PID)
+
+
+def sam_core_installed(cli):
+    code, out = _run(cli + ["core", "list", "--format", "json"], 60)
+    if code:
+        return False
+    try:
+        data = json.loads(out[out.find("{"):] or "{}")
+    except ValueError:
+        return False
+    return any(p.get("id") == "arduino:sam" and p.get("installed_version")
+               for p in data.get("platforms", []))
+
+
+def ensure_sam_core(cli, log=lambda msg: None):
+    """Doinštaluje Arduino SAM Boards (balík pre Due), ak v Arduino IDE ešte nie je.
+    Bez neho arduino-cli Due nespozná ani neskompiluje."""
+    if sam_core_installed(cli):
+        return
+    log(tr("Inštalujem Arduino SAM Boards (len prvýkrát, pár minút)…",
+           "Installing Arduino SAM Boards (first time only, a few minutes)…"))
+    _run(cli + ["core", "update-index"], 300)
+    code, out = _run(cli + ["core", "install", "arduino:sam"], 900)
+    if code:
+        raise PwkeyError(tr("Nepodarilo sa nainštalovať Arduino SAM Boards:",
+                            "Could not install Arduino SAM Boards:") + "\n" + "\n".join(out.splitlines()[-6:]))
+
+
 def due_port(cli, hint=None):
     """Port Programming portu Due podľa USB VID/PID (funguje aj s prázdnym Arduinom)."""
     code, out = _run(cli + ["board", "list", "--format", "json"], 60)
@@ -315,7 +344,9 @@ def due_port(cli, hint=None):
     if code == 0:
         data = json.loads(out[out.find("{"):] or "{}")
         for entry in data.get("detected_ports", []):
-            if any(b.get("fqbn") == DUE_FQBN for b in entry.get("matching_boards", [])):
+            props = entry.get("port", {}).get("properties") or {}
+            usb_id = (str(props.get("vid", "")).lower(), str(props.get("pid", "")).lower())
+            if usb_id == DUE_USB_ID or any(b.get("fqbn") == DUE_FQBN for b in entry.get("matching_boards", [])):
                 ports.append(entry["port"]["address"])
     if hint in ports or (not ports and hint and os.path.exists(hint)):
         return hint
@@ -334,16 +365,11 @@ def flash_firmware(src=None, hint=None, log=lambda msg: None):
     if not (src / "pwkey.ino").exists():
         raise PwkeyError(tr(f"Nenašiel som firmvér v {src}.", f"Firmware source not found in {src}."))
     cli = arduino_cli()
+    ensure_sam_core(cli, log)  # najprv balík pre Due, inak ho arduino-cli nespozná
     port = due_port(cli, hint)
     with tempfile.TemporaryDirectory(prefix="pwkey-fw-") as build:
         log(tr("Kompilujem firmvér…", "Compiling firmware…"))
-        compile_cmd = cli + ["compile", "--fqbn", DUE_FQBN, "--build-path", build, str(src)]
-        code, out = _run(compile_cmd, 600)
-        if code and "arduino:sam" in out and ("not installed" in out or "not found" in out):
-            log(tr("Inštalujem Arduino SAM Boards…", "Installing Arduino SAM Boards…"))
-            _run(cli + ["core", "update-index"], 300)
-            _run(cli + ["core", "install", "arduino:sam"], 900)
-            code, out = _run(compile_cmd, 600)
+        code, out = _run(cli + ["compile", "--fqbn", DUE_FQBN, "--build-path", build, str(src)], 600)
         if code:
             raise PwkeyError(tr("Kompilácia zlyhala:", "Compilation failed:") + "\n" + "\n".join(out.splitlines()[-6:]))
         for attempt in (1, 2):
