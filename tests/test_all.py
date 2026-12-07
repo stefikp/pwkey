@@ -623,6 +623,23 @@ class TestMacScript(unittest.TestCase):
         self.assertIn("iný program", str(cm.exception))
 
 
+
+@unittest.skipIf(os.environ.get("GITHUB_ACTIONS") or sys.platform != "darwin",
+                 "kľúčenka macOS – len lokálne na Macu")
+class VaultTest(unittest.TestCase):
+    def test_vault_keychain(self):
+        """Uloženie, prepísanie, zoznam, načítanie a expirácia hesiel v Keychain (služba pwkey-test)."""
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d) / "vault_test"
+            main = Path(d) / "main.swift"  # kód na najvyššej úrovni smie byť len v main.swift
+            main.write_text((ROOT / "tests/vault_test.swift").read_text(encoding="utf-8"), encoding="utf-8")
+            subprocess.run(["swiftc", "-swift-version", "5", str(ROOT / "mac/app/Vault.swift"),
+                            str(main), "-o", str(exe)],
+                           check=True, capture_output=True, timeout=300)
+            res = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("vault ok", res.stdout)
+
 if __name__ == "__main__":
     try:
         unittest.main(verbosity=2)

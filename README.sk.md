@@ -84,7 +84,17 @@ do Docku). Treba len Xcode Command Line Tools. Po zmene `pwkey.py` spusti skript
   Meno. Zoznam upravíš v **pwkey → Settings…** (⌘,), záložka Names / Mená: pridať, zmazať, presunúť ťahaním.
 * Okno si pamätá aj voľby Tab/Enter a rozloženie.
 * Polia sa po odoslaní **nemažú**, takže to isté môžeš poslať znova alebo len prepísať heslo.
-  Heslo sa nikam neukladá: po zatvorení okna zmizne.
+  Heslo sa samo nikam neukladá: po zatvorení okna zmizne, ak ho neuložíš (nižšie).
+* **Uložené heslá** (voliteľné, v angličtine Computer → Saved passwords a Save password…):
+  * Vyplň Meno a Heslo, stlač **Uložiť heslo…** a zadaj názov počítača (napr. `MacBook-042`).
+  * Nabudúce vyber počítač v **Počítač → Uložené heslá**. macOS si vypýta **Touch ID**
+    (alebo heslo k Macu) a až potom pwkey vyplní meno a heslo. Vedľa je dátum uloženia.
+  * V **Settings → Heslá** ich vidíš a zmažeš a nastavíš, po koľkých dňoch sa staré heslá
+    **samy zmažú** (7, 30 – predvolene, 90 dní, 1 rok alebo nikdy). Hodí sa, keď sa heslá menia.
+  * Ukladajú sa šifrovane do **kľúčenky macOS** (login keychain) tohto Macu, každý počítač
+    ako položka `pwkey: <počítač>`. Nie do nastavení appky, nie do Arduina, nikdy na GitHub.
+  * Appka je podpísaná len ad-hoc, preto sa macOS po aktualizácii môže raz spýtať, či smie
+    pwkey použiť svoje položky v kľúčenke. Zvoľ **Vždy povoliť**.
 * **Text alebo príkaz** (spodná časť okna): sem napíš alebo vlož dlhší text, napr. príkaz
   do Terminálu na cieľovom Macu, a stlač **Napísať text** (⌘↩).
   * Každý riadok končí Enterom. **Na konci Enter (spustiť)** určuje, či sa Enter stlačí

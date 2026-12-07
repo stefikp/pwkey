@@ -22,7 +22,7 @@ if [ "$RELEASE" = 1 ]; then ARCHS="arm64 x86_64"; else ARCHS="$(uname -m)"; fi
 BINS=()
 for arch in $ARCHS; do
     swiftc -swift-version 5 -O -parse-as-library -target "$arch-apple-macos14.0" \
-        app/PwkeyApp.swift -o "$TMP/pwkey-$arch"
+        app/PwkeyApp.swift app/Vault.swift -o "$TMP/pwkey-$arch"
     BINS+=("$TMP/pwkey-$arch")
 done
 lipo -create "${BINS[@]}" -output "$APP/Contents/MacOS/pwkey"

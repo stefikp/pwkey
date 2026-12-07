@@ -34,6 +34,7 @@ from the Mac gets typed on the target computer, exactly, with the right keyboard
 - 🔤 **Correct characters on the target**: layouts for macOS Slovak, Windows Slovak, Czech and US, plus an Alt+Numpad fallback for unknown layouts.
 - 🔠 **Caps Lock handling**: the Arduino reads the target's Caps Lock LED and turns it off before typing.
 - ⚡ **Instant repeat**: the app keeps the connection open, so the next password types immediately.
+- 🔑 **Saved passwords with Touch ID** (optional): store a computer's user and password in the macOS Keychain and fill them in after Touch ID.
 - 🔒 **Nothing stored on the device**: the password lives only in the Arduino's RAM and is wiped after typing.
 - 🌍 **English or Slovak UI**: English by default, switch in Settings.
 - 🔄 **Updates**: tells you when a new app or Arduino firmware version is on GitHub, updates the app and uploads the firmware to the Arduino in one click.
@@ -114,8 +115,10 @@ it to the Dock. Run the script again after changing `mac/pwkey.py`.
 
 | Control | What it does |
 |---|---|
+| **Computer** → **Saved passwords** | Pick a computer to fill in its saved user and password. Needs Touch ID or your Mac password. See [Saved passwords](#saved-passwords). |
+| **Save password…** | Save the current user and password in the macOS Keychain under a computer name. |
 | **User** | User name. Every name you send is remembered; pick one with the arrow next to the field. Leave empty to type only the password. |
-| **Password** | Never saved anywhere; kept only while the window is open. The eye button shows it in a font where `l I 1 \|` look different. |
+| **Password** | Kept only while the window is open, unless you save it with **Save password…**. The eye button shows it in a font where `l I 1 \|` look different. |
 | **User only** / **Password only** | Type just that field (plus the *At the end* key). |
 | **Between user and password** | Tab, Enter or none. With Enter, pwkey waits a moment before the password so the target can switch fields. |
 | **At the end** | Tab, Enter or none, after the last field. |
@@ -128,7 +131,7 @@ Good to know:
 - Fields are **not cleared** after sending, so you can send the same thing again or just replace the password.
 - The text field never turns quotes into “smart quotes” or `--` into a dash; commands are typed exactly.
 - Text is limited to 2000 plain ASCII characters (no accented letters) and types at about 10–15 characters per second. Empty lines are skipped.
-- **Settings** (⌘,): language (English / Slovenčina), saved user names, saved commands.
+- **Settings** (⌘,): language (English / Slovenčina), saved user names, saved commands, saved passwords.
   Saved commands are stored unencrypted, so don't save commands that contain passwords.
 - While the app is open it **holds the serial port**. Quit it before uploading firmware from
   Arduino IDE or using the command-line client.
@@ -213,10 +216,28 @@ Choose the layout that is set **on the target computer**:
 > The macOS Slovak layout has been verified on real hardware at the macOS login window.
 > The Windows tables are verified only by the simulated tests so far.
 
+### Saved passwords
+
+Optional. If you type the same computer's password more than once, save it:
+
+1. Fill in **User** and **Password**, click **Save password…** and enter a computer name (e.g. `MacBook-042`).
+2. Next time pick the computer from **Saved passwords**. macOS asks for **Touch ID** (or your Mac
+   password), then pwkey fills in the user and password. The date shows when it was saved.
+3. Manage them in **Settings → Passwords**: see the list, delete one, and choose when old ones are
+   **deleted automatically** (7, 30 (default), 90 days, 1 year or never). Handy when passwords rotate.
+
+Where they live:
+
+- In the **macOS Keychain** (login keychain) of your Mac, encrypted, one item per computer named
+  `pwkey: <computer>`. Not in the app's preferences, not in the Arduino, never on GitHub.
+- Other apps can't read them without a macOS Keychain prompt.
+- Because the app is ad-hoc signed, macOS may ask once after each update whether pwkey may
+  use its saved items. Choose **Always Allow**.
+
 ## Security
 
 - The password is sent over USB serial to the Arduino, kept only in its RAM and overwritten with zeros right after typing. Nothing is written to flash.
-- The app never saves the password. It stays in memory only while the window is open.
+- The app doesn't save the password unless you choose **Save password…**. Saved passwords go to the macOS Keychain and are filled in only after Touch ID or your Mac password ([details](#saved-passwords)).
 - The command-line client clears the clipboard after a successful send (unless `--keep`).
 - The serial port is opened exclusively, so no other program can read from or write to it at the same time.
 - Saved user names and commands are stored unencrypted in the app's preferences.
@@ -272,7 +293,7 @@ don't trigger it.
 | `firmware/pwkey/pwk_keyboard.h` | USB HID keyboard that also reads the Caps/Num Lock LEDs |
 | `firmware/pwkey/layouts.h` | keyboard layout tables (generated) |
 | `mac/pwkey.py` | command-line client and the app's helper process (Python standard library only) |
-| `mac/app/` | SwiftUI source of pwkey.app |
+| `mac/app/` | SwiftUI source of pwkey.app (`Vault.swift`: saved passwords in the Keychain) |
 | `mac/build_app.sh` | builds and installs pwkey.app |
 | `VERSION` | app version, used by the update check |
 | `tools/` | layout generator and macOS layout dump |

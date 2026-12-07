@@ -441,7 +441,10 @@ struct ContentView: View {
     @AppStorage(Snippets.key) private var snippets = "[]"
     @AppStorage("cmdEnter") private var cmdEnter = true
     @AppStorage("lang") private var lang = "en"  // zmena jazyka prekreslí okno
+    @ObservedObject private var vault = VaultStore.shared
     @State private var password = ""
+    /// Heslo načítané z Keychain (kým sa nezmení pole Heslo).
+    @State private var loaded: (name: String, saved: Date, password: String)?
     @State private var command = ""
     @State private var reveal = false
     @State private var busy = false
@@ -476,6 +479,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 14) {
             banners
             Form {
+                LabeledContent(L("Computer:", "Počítač:")) { savedRow }
                 HStack(spacing: 6) {
                     TextField(L("User:", "Meno:"), text: $user, prompt: Text(L("e.g. admin", "napr. admin")))
                         .focused($focus, equals: .user)
@@ -616,7 +620,11 @@ struct ContentView: View {
             statusText = connected == true ? L("Arduino connected", "Arduino pripojené") : statusText
             result = nil
         }
+        .onChange(of: password) {
+            if let l = loaded, l.password != password { loaded = nil }
+        }
         .onAppear {
+            vault.reload()
             focus = user.isEmpty ? .user : .password
             if demoMode {
                 focus = nil
@@ -631,6 +639,88 @@ struct ContentView: View {
         .task {
             updater.backend = backend
             await checkForUpdatesPeriodically()
+        }
+    }
+
+    /// Uložené heslá: výber počítača (Touch ID) a tlačidlo Uložiť heslo.
+    private var savedRow: some View {
+        HStack(spacing: 8) {
+            Menu {
+                ForEach(vault.items) { item in
+                    Button("\(item.name)  ·  \(item.saved.formatted(date: .abbreviated, time: .omitted))") {
+                        unlock(item.name)
+                    }
+                }
+                if vault.items.isEmpty {
+                    Text(L("No saved passwords yet", "Zatiaľ žiadne uložené heslá"))
+                }
+                Divider()
+                SettingsLink { Text(L("Manage saved passwords…", "Spravovať uložené heslá…")) }
+            } label: {
+                Label(loaded?.name ?? L("Saved passwords", "Uložené heslá"), systemImage: "key.fill")
+            }
+            .fixedSize()
+            .help(L("Fills in the user and password saved for a computer (Touch ID or your Mac password)",
+                    "Vyplní meno a heslo uložené pre počítač (Touch ID alebo heslo k Macu)"))
+            if let l = loaded {
+                Text(L("saved \(l.saved.formatted(date: .abbreviated, time: .omitted))",
+                       "uložené \(l.saved.formatted(date: .abbreviated, time: .omitted))"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(L("Save password…", "Uložiť heslo…"), action: savePassword)
+                .disabled(pwT.isEmpty || loaded != nil)
+                .help(L("Saves the user and password in the macOS Keychain under a computer name",
+                        "Uloží meno a heslo do kľúčenky macOS pod názvom počítača"))
+        }
+    }
+
+    private func unlock(_ name: String) {
+        Task {
+            do {
+                guard let e = try await vault.unlock(name) else {
+                    result = (false, L("The saved password was not unlocked.", "Uložené heslo sa neodomklo."))
+                    return
+                }
+                user = e.user
+                password = e.password
+                loaded = (name, e.saved, e.password)
+                result = nil
+                focus = nil
+            } catch {
+                result = (false, error.localizedDescription)
+                vault.reload()
+            }
+        }
+    }
+
+    private func savePassword() {
+        let alert = NSAlert()
+        alert.messageText = L("Save password", "Uložiť heslo")
+        let days = vault.expiryDays
+        let keep = days > 0
+            ? L(" It is deleted automatically after \(days) days (see Settings).",
+                " Po \(days) dňoch sa samo zmaže (viď Nastavenia).")
+            : ""
+        alert.informativeText = L(
+            "The user and password are stored encrypted in the macOS Keychain. Loading them needs Touch ID or your Mac password. A saved password with the same name is replaced.",
+            "Meno a heslo sa uložia šifrovane do kľúčenky macOS. Načítať ich pôjde len cez Touch ID alebo heslo k Macu. Uložené heslo s rovnakým názvom sa nahradí.") + keep
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = L("Computer name, e.g. MacBook-042", "Názov počítača, napr. MacBook-042")
+        alert.accessoryView = field
+        alert.addButton(withTitle: L("Save", "Uložiť"))
+        alert.addButton(withTitle: L("Cancel", "Zrušiť"))
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        do {
+            try vault.save(name: name, user: userT, password: pwT)
+            loaded = (name, Date(), password)
+            result = (true, L("Password saved for “\(name)”.", "Heslo pre „\(name)“ je uložené."))
+        } catch {
+            result = (false, error.localizedDescription)
         }
     }
 
@@ -864,9 +954,74 @@ struct SettingsView: View {
                 add: { snippets = Snippets.add($0, in: snippets) },
                 title: Snippets.title)
                 .tabItem { Label(L("Commands", "Príkazy"), systemImage: "terminal") }
+            PasswordsView()
+                .tabItem { Label(L("Passwords", "Heslá"), systemImage: "key") }
         }
         .id(lang)
         .frame(width: 460)
+    }
+}
+
+struct PasswordsView: View {
+    @ObservedObject private var vault = VaultStore.shared
+    @AppStorage(VaultStore.expiryKey) private var expiry = VaultStore.defaultExpiry
+    @AppStorage("lang") private var lang = "en"
+    @State private var selection: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(L("Passwords are stored encrypted in the macOS Keychain of this Mac (not in the app, never on GitHub). "
+                   + "Filling one in needs Touch ID or your Mac password. Save them in the window with Save password….",
+                   "Heslá sú šifrovane v kľúčenke macOS na tomto Macu (nie v appke, nikdy nie na GitHube). "
+                   + "Vyplniť ich ide len cez Touch ID alebo heslo k Macu. Ukladajú sa v okne tlačidlom Uložiť heslo…."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            List(selection: $selection) {
+                ForEach(vault.items) { item in
+                    HStack {
+                        Text(item.name)
+                        Spacer()
+                        Text(item.saved.formatted(date: .abbreviated, time: .shortened))
+                            .foregroundStyle(.secondary)
+                    }
+                    .tag(item.name)
+                }
+            }
+            .frame(minHeight: 200)
+            .onDeleteCommand(perform: deleteSelected)
+            HStack {
+                Picker(L("Delete after:", "Zmazať po:"), selection: $expiry) {
+                    Text(L("7 days", "7 dňoch")).tag(7)
+                    Text(L("30 days", "30 dňoch")).tag(30)
+                    Text(L("90 days", "90 dňoch")).tag(90)
+                    Text(L("1 year", "1 roku")).tag(365)
+                    Text(L("Never", "Nikdy")).tag(0)
+                }
+                .fixedSize()
+                .help(L("Saved passwords older than this are deleted automatically",
+                        "Staršie uložené heslá sa automaticky zmažú"))
+                Spacer()
+                Button(L("Delete", "Zmazať"), action: deleteSelected)
+                    .disabled(selection == nil)
+            }
+        }
+        .padding(20)
+        .onAppear { vault.reload() }
+        .onChange(of: expiry) { vault.reload() }
+    }
+
+    private func deleteSelected() {
+        guard let name = selection else { return }
+        let alert = NSAlert()
+        alert.messageText = L("Delete the saved password for “\(name)”?", "Zmazať uložené heslo pre „\(name)“?")
+        alert.informativeText = L("This cannot be undone.", "Nedá sa to vrátiť späť.")
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: L("Delete", "Zmazať"))
+        alert.addButton(withTitle: L("Cancel", "Zrušiť"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        vault.delete(name)
+        selection = nil
     }
 }
 
