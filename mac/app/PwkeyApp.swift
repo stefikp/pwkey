@@ -1,0 +1,618 @@
+// pwkey.app – okno, do ktorého zadáš meno a heslo a Arduino Due ich napíše na cieľovom Macu.
+//
+// Celú komunikáciu s Arduinom robí `pwkey.py --serve` (pribalený v Resources). Ten drží
+// sériový port otvorený, takže Arduino sa medzi odoslaniami nereštartuje a ďalšie
+// heslo sa napíše hneď. Okno si pamätá mená a voľby; heslo len kým je otvorené.
+import AppKit
+import SwiftUI
+
+// MARK: - jazyk
+
+/// Text v zvolenom jazyku (Nastavenia → Language). Predvolene angličtina.
+func L(_ en: String, _ sk: String) -> String {
+    UserDefaults.standard.string(forKey: "lang") == "sk" ? sk : en
+}
+
+// MARK: - pomocný proces
+
+final class Backend: @unchecked Sendable {  // stav mení len sériová fronta `queue`
+    private var proc: Process?
+    private var input: FileHandle?
+    private var output: FileHandle?
+    private var buffer = Data()
+    private let queue = DispatchQueue(label: "pwkey.backend")
+
+    func request(_ obj: [String: Any]) async -> [String: Any] {
+        await withCheckedContinuation { cont in
+            queue.async { cont.resume(returning: self.requestSync(obj)) }
+        }
+    }
+
+    func stop() {
+        queue.sync { self.terminate() }
+    }
+
+    private static func python() -> String? {
+        ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    private func start() throws {
+        guard let script = Bundle.main.path(forResource: "pwkey", ofType: "py") else {
+            throw err(L("pwkey.py is missing from the app, rebuild it (mac/build_app.sh).",
+                        "V aplikácii chýba pwkey.py, zostav ju znova (mac/build_app.sh)."))
+        }
+        guard let py = Backend.python() else {
+            throw err(L("python3 not found. Install Xcode Command Line Tools: xcode-select --install",
+                        "Nenašiel som python3. Nainštaluj Xcode Command Line Tools: xcode-select --install"))
+        }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: py)
+        p.arguments = [script, "--serve"]
+        var env = ProcessInfo.processInfo.environment
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        p.environment = env
+        let inPipe = Pipe(), outPipe = Pipe()
+        p.standardInput = inPipe
+        p.standardOutput = outPipe
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        proc = p
+        input = inPipe.fileHandleForWriting
+        output = outPipe.fileHandleForReading
+        buffer = Data()
+    }
+
+    private func terminate() {
+        try? input?.close()  // pwkey.py dostane EOF, zavrie port a skončí
+        if let p = proc, p.isRunning {
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { if p.isRunning { p.terminate() } }
+        }
+        proc = nil
+        input = nil
+        output = nil
+    }
+
+    private func requestSync(_ obj: [String: Any]) -> [String: Any] {
+        do {
+            if proc?.isRunning != true {
+                terminate()
+                try start()
+            }
+            var req = obj
+            req["lang"] = UserDefaults.standard.string(forKey: "lang") ?? "en"
+            var data = try JSONSerialization.data(withJSONObject: req)
+            data.append(0x0A)
+            try input!.write(contentsOf: data)
+            guard let line = readLine(),
+                  let resp = try JSONSerialization.jsonObject(with: line) as? [String: Any]
+            else {
+                terminate()
+                return ["ok": false, "error": L("The pwkey.py helper exited unexpectedly.",
+                                                "Pomocný proces pwkey.py neočakávane skončil.")]
+            }
+            return resp
+        } catch {
+            terminate()
+            return ["ok": false, "error": (error as NSError).localizedDescription]
+        }
+    }
+
+    private func readLine() -> Data? {
+        while true {
+            if let nl = buffer.firstIndex(of: 0x0A) {
+                let line = Data(buffer[buffer.startIndex..<nl])
+                buffer.removeSubrange(buffer.startIndex...nl)
+                return line
+            }
+            guard let chunk = output?.availableData, !chunk.isEmpty else { return nil }
+            buffer.append(chunk)
+        }
+    }
+
+    private func err(_ msg: String) -> NSError {
+        NSError(domain: "pwkey", code: 1, userInfo: [NSLocalizedDescriptionKey: msg])
+    }
+}
+
+// MARK: - voľby a uložené mená
+
+enum Names {
+    static let key = "names"
+    static let limit = 50
+
+    static func decode(_ s: String) -> [String] {
+        s.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+    }
+
+    static func encode(_ list: [String]) -> String { list.joined(separator: "\n") }
+
+    /// Naposledy použité meno ide navrch zoznamu.
+    static func remember(_ name: String, in stored: String) -> String {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty else { return stored }
+        var list = decode(stored).filter { $0 != n }
+        list.insert(n, at: 0)
+        return encode(Array(list.prefix(limit)))
+    }
+}
+
+/// Uložené príkazy / texty (môžu mať viac riadkov, preto JSON).
+enum Snippets {
+    static let key = "snippets"
+    static let limit = 100
+
+    static func decode(_ s: String) -> [String] {
+        (try? JSONDecoder().decode([String].self, from: Data(s.utf8))) ?? []
+    }
+
+    static func encode(_ list: [String]) -> String {
+        (try? JSONEncoder().encode(list)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+    }
+
+    static func add(_ text: String, in stored: String) -> String {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return stored }
+        var list = decode(stored).filter { $0 != t }
+        list.insert(t, at: 0)
+        return encode(Array(list.prefix(limit)))
+    }
+
+    /// Prvý riadok, skrátený – do menu a zoznamu.
+    static func title(_ text: String) -> String {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
+        var first = String(lines.first ?? "")
+        if first.count > 60 { first = String(first.prefix(60)) + "…" }
+        return lines.count > 1 ? "\(first)  (+\(lines.count - 1) \(L("lines", "r.")))" : first
+    }
+}
+
+/// Kláves medzi menom a heslom alebo na konci.
+enum Key: String, CaseIterable, Identifiable {
+    case tab, enter, none
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .tab: return "Tab"
+        case .enter: return "Enter"
+        case .none: return L("none", "nič")
+        }
+    }
+}
+
+// MARK: - pole pre príkaz
+
+/// NSTextView bez „inteligentných“ úvodzoviek, pomlčiek a opráv – príkaz sa musí napísať presne.
+struct CodeEditor: NSViewRepresentable {
+    @Binding var text: String
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        let tv = scroll.documentView as! NSTextView
+        tv.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        tv.isRichText = false
+        tv.importsGraphics = false
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.isAutomaticTextReplacementEnabled = false
+        tv.isAutomaticSpellingCorrectionEnabled = false
+        tv.isAutomaticTextCompletionEnabled = false
+        tv.isContinuousSpellCheckingEnabled = false
+        tv.isGrammarCheckingEnabled = false
+        tv.smartInsertDeleteEnabled = false
+        tv.allowsUndo = true
+        tv.textContainerInset = NSSize(width: 2, height: 4)
+        tv.string = text
+        tv.delegate = context.coordinator
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        let tv = scroll.documentView as! NSTextView
+        if tv.string != text { tv.string = text }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: CodeEditor
+        init(_ parent: CodeEditor) { self.parent = parent }
+        func textDidChange(_ notification: Notification) {
+            if let tv = notification.object as? NSTextView { parent.text = tv.string }
+        }
+    }
+}
+
+// MARK: - okno
+
+struct ContentView: View {
+    let backend: Backend
+
+    @AppStorage("user") private var user = ""
+    @AppStorage(Names.key) private var names = ""
+    @AppStorage("sep") private var sep = Key.tab
+    @AppStorage("end") private var end = Key.enter
+    @AppStorage("layout") private var layout = "MACSK"
+    @AppStorage(Snippets.key) private var snippets = "[]"
+    @AppStorage("cmdEnter") private var cmdEnter = true
+    @AppStorage("lang") private var lang = "en"  // zmena jazyka prekreslí okno
+    @State private var password = ""
+    @State private var command = ""
+    @State private var reveal = false
+    @State private var busy = false
+    @State private var connected: Bool?
+    @State private var statusText = L("Looking for the Arduino…", "Hľadám Arduino…")
+    @State private var result: (ok: Bool, text: String)?
+    @State private var count = 0
+    @FocusState private var focus: Field?
+
+    enum Field { case user, password }
+    enum What { case user, password, both }
+
+    private var layouts: [(String, String)] {
+        [
+            ("MACSK", L("Mac – Slovak", "Mac – slovenská")),
+            ("SK", L("Windows – Slovak", "Windows – slovenská")),
+            ("CZ", L("Windows – Czech", "Windows – česká")),
+            ("US", L("Windows – English (US)", "Windows – anglická (US)")),
+            ("ALT", L("Windows – Alt codes", "Windows – Alt kódy")),
+        ]
+    }
+
+    private var userT: String { user.trimmingCharacters(in: .whitespaces) }
+    private var pwT: String { password.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var nameList: [String] { Names.decode(names) }
+    private var snippetList: [String] { Snippets.decode(snippets) }
+    private var commandEmpty: Bool { command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Form {
+                HStack(spacing: 6) {
+                    TextField(L("User:", "Meno:"), text: $user, prompt: Text(L("e.g. admin", "napr. admin")))
+                        .focused($focus, equals: .user)
+                    Menu {
+                        ForEach(nameList, id: \.self) { n in
+                            Button(n) {
+                                user = n
+                                focus = .password
+                            }
+                        }
+                        if !nameList.isEmpty { Divider() }
+                        SettingsLink { Text(L("Edit saved names…", "Upraviť zoznam mien…")) }
+                    } label: {
+                        Image(systemName: "chevron.down.circle")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help(L("Saved names", "Uložené mená"))
+                    Button { send(.user) } label: { Text(L("User only", "Len meno")).frame(width: 96) }
+                        .disabled(busy || userT.isEmpty)
+                        .help(L("Types only the user name (and the “At the end” key)", "Napíše len meno (a kláves „Na konci“)"))
+                }
+                HStack(spacing: 6) {
+                    Group {
+                        if reveal {
+                            TextField(L("Password:", "Heslo:"), text: $password)
+                                .font(.system(.body, design: .monospaced))
+                        } else {
+                            SecureField(L("Password:", "Heslo:"), text: $password)
+                        }
+                    }
+                    .focused($focus, equals: .password)
+                    Button {
+                        reveal.toggle()
+                        focus = .password
+                    } label: {
+                        Image(systemName: reveal ? "eye.slash" : "eye")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(reveal ? L("Hide password", "Skryť heslo") : L("Show password", "Ukázať heslo"))
+                    Button { send(.password) } label: { Text(L("Password only", "Len heslo")).frame(width: 96) }
+                        .disabled(busy || pwT.isEmpty)
+                        .help(L("Types only the password (and the “At the end” key)", "Napíše len heslo (a kláves „Na konci“)"))
+                }
+                Picker(L("Between user and password:", "Medzi menom a heslom:"), selection: $sep) {
+                    ForEach(Key.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+                Picker(L("At the end:", "Na konci:"), selection: $end) {
+                    ForEach(Key.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+                Picker(L("Target:", "Cieľ:"), selection: $layout) {
+                    ForEach(layouts, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                .fixedSize()
+            }
+
+            Text(hint)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Text(L("Text or command", "Text alebo príkaz")).font(.headline)
+                Text(L("e.g. for Terminal", "napr. do Terminálu")).font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Menu {
+                    ForEach(snippetList, id: \.self) { t in
+                        Button(Snippets.title(t)) {
+                            command = t
+                        }
+                    }
+                    if !snippetList.isEmpty { Divider() }
+                    SettingsLink { Text(L("Edit saved commands…", "Upraviť uložené príkazy…")) }
+                } label: {
+                    Label(L("Saved", "Uložené"), systemImage: "list.bullet")
+                }
+                .fixedSize()
+                .help(L("Saved commands", "Uložené príkazy"))
+                Button {
+                    snippets = Snippets.add(command, in: snippets)
+                } label: {
+                    Label(L("Save", "Uložiť"), systemImage: "star")
+                }
+                .disabled(commandEmpty || snippetList.contains(command.trimmingCharacters(in: .whitespacesAndNewlines)))
+                .help(L("Adds the command to the Saved list", "Uloží príkaz do zoznamu Uložené"))
+            }
+            CodeEditor(text: $command)
+                .frame(height: 96)
+                .padding(4)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.35)))
+            HStack {
+                Toggle(L("Press Enter at the end (run)", "Na konci Enter (spustiť)"), isOn: $cmdEnter)
+                Spacer()
+                Text("\(command.count) \(L("characters", "znakov"))").font(.callout).foregroundStyle(.secondary)
+                Button(L("Type text", "Napísať text"), action: sendText)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(busy || commandEmpty)
+                    .help(L("Types the text on the target computer (⌘↩). Each line ends with Enter.", "Napíše text na cieľovom počítači (⌘↩). Každý riadok končí Enterom."))
+            }
+
+            Divider()
+
+            HStack {
+                Circle()
+                    .fill(connected == true ? Color.green : connected == false ? Color.red : Color.gray)
+                    .frame(width: 9, height: 9)
+                Text(statusText)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                Spacer()
+                if busy { ProgressView().controlSize(.small) }
+                Button(mainTitle) { send(.both) }
+                    .keyboardShortcut(.defaultAction)
+                    .controlSize(.large)
+                    .disabled(busy || (userT.isEmpty && pwT.isEmpty))
+            }
+
+            if let r = result {
+                Label(r.text, systemImage: r.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(r.ok ? Color.green : Color.red)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(20)
+        .frame(width: 560)
+        .id(lang)  // po zmene jazyka sa okno prekreslí celé
+        .onChange(of: lang) {
+            statusText = connected == true ? L("Arduino connected", "Arduino pripojené") : statusText
+            result = nil
+        }
+        .onAppear { focus = user.isEmpty ? .user : .password }
+        .task { await pollStatus() }
+    }
+
+    private var mainTitle: String {
+        switch (userT.isEmpty, pwT.isEmpty) {
+        case (false, false): return L("User + password", "Meno + heslo")
+        case (false, true): return L("Type user", "Napísať meno")
+        case (true, false): return L("Type password", "Napísať heslo")
+        default: return L("Type", "Napísať")
+        }
+    }
+
+    private var hint: String {
+        let field = userT.isEmpty ? L("password", "heslo") : L("user name", "meno")
+        var keys = ""
+        if !userT.isEmpty && !pwT.isEmpty && sep != .none { keys += L(", \(sep.title) between them", ", medzi nimi \(sep.title)") }
+        if end != .none { keys += L(", \(end.title) at the end", ", na konci \(end.title)") }
+        return L("On the target Mac, click into the \(field) field, then press Enter here\(keys).",
+                 "Na cieľovom Macu klikni do poľa pre \(field) a stlač tu Enter\(keys).")
+    }
+
+    private func apply(_ resp: [String: Any]) {
+        if let c = resp["connected"] as? Bool {
+            connected = c
+            if !c, let e = resp["error"] as? String { statusText = e.components(separatedBy: "\n")[0] }
+        }
+    }
+
+    private func pollStatus() async {
+        while !Task.isCancelled {
+            if !busy {
+                let resp = await backend.request(["op": "status"])
+                if !busy {
+                    apply(resp)
+                    if resp["ok"] as? Bool == true, let m = resp["msg"] as? String { statusText = m }
+                }
+            }
+            let seconds: UInt64 = connected == true ? 5 : 2
+            try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+        }
+    }
+
+    private func sendText() {
+        guard !busy, !commandEmpty else { return }
+        run(["op": "text", "text": command, "enter": cmdEnter, "layout": layout]) {}
+    }
+
+    private func run(_ req: [String: Any], onSuccess: @escaping () -> Void) {
+        busy = true
+        result = nil
+        statusText = L("Typing…", "Píšem…")
+        Task {
+            let resp = await backend.request(req)
+            busy = false
+            apply(resp)
+            if resp["ok"] as? Bool == true {
+                count += 1
+                onSuccess()
+                let msg = resp["msg"] as? String ?? L("Done.", "Hotovo.")
+                result = (true, count > 1 ? "\(msg)  (\(count)×)" : msg)
+                statusText = L("Arduino connected", "Arduino pripojené")
+            } else {
+                result = (false, resp["error"] as? String ?? L("Unknown error.", "Neznáma chyba."))
+                NSSound.beep()
+            }
+        }
+    }
+
+    private func send(_ what: What) {
+        let u = what == .password ? "" : userT
+        let p = what == .user ? "" : pwT
+        guard !busy, !(u.isEmpty && p.isEmpty) else { return }
+        let req: [String: Any] = [
+            "op": "type", "user": u, "pw": p, "sep": sep.rawValue, "end": end.rawValue, "layout": layout,
+        ]
+        run(req) {
+            if !u.isEmpty { names = Names.remember(u, in: names) }
+        }
+    }
+}
+
+// MARK: - nastavenia (⌘,)
+
+struct SettingsView: View {
+    @AppStorage(Names.key) private var names = ""
+    @AppStorage(Snippets.key) private var snippets = "[]"
+    @AppStorage("lang") private var lang = "en"
+
+    var body: some View {
+        TabView {
+            Form {
+                Picker("Language / Jazyk:", selection: $lang) {
+                    Text("English").tag("en")
+                    Text("Slovenčina").tag("sk")
+                }
+                .pickerStyle(.radioGroup)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .tabItem { Label(L("General", "Všeobecné"), systemImage: "gearshape") }
+            ListEditor(
+                info: L("Every user name you send is added here automatically, most recent first. "
+                        + "Pick one in the window with the arrow next to the User field.",
+                        "Každé odoslané meno sa sem pridá samo, naposledy použité je navrchu. "
+                        + "V okne ich vyberieš šípkou vedľa poľa Meno."),
+                placeholder: L("New user name", "Nové meno"),
+                items: Binding(get: { Names.decode(names) }, set: { names = Names.encode($0) }),
+                add: { names = Names.remember($0, in: names) },
+                title: { $0 })
+                .tabItem { Label(L("Names", "Mená"), systemImage: "person") }
+            ListEditor(
+                info: L("Save commands in the window with Save and pick them with Saved. "
+                        + "Do not store commands containing passwords: the list is not encrypted.",
+                        "Príkazy uložíš v okne tlačidlom Uložiť a vyberieš tlačidlom Uložené. "
+                        + "Neukladaj sem príkazy s heslami: zoznam sa ukladá bez šifrovania."),
+                placeholder: L("New command (one line)", "Nový príkaz (jeden riadok)"),
+                items: Binding(get: { Snippets.decode(snippets) }, set: { snippets = Snippets.encode($0) }),
+                add: { snippets = Snippets.add($0, in: snippets) },
+                title: Snippets.title)
+                .tabItem { Label(L("Commands", "Príkazy"), systemImage: "terminal") }
+        }
+        .id(lang)
+        .frame(width: 460)
+    }
+}
+
+struct ListEditor: View {
+    let info: String
+    let placeholder: String
+    @Binding var items: [String]
+    let add: (String) -> Void
+    let title: (String) -> String
+    @State private var newItem = ""
+    @State private var selection: String?
+    @AppStorage("lang") private var lang = "en"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(info)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            List(selection: $selection) {
+                ForEach(items, id: \.self) { Text(title($0)).tag($0).help($0) }
+                    .onMove { from, to in
+                        var l = items
+                        l.move(fromOffsets: from, toOffset: to)
+                        items = l
+                    }
+            }
+            .frame(minHeight: 220)
+            .onDeleteCommand(perform: removeSelected)
+            HStack {
+                TextField(placeholder, text: $newItem)
+                    .onSubmit(addItem)
+                Button(L("Add", "Pridať"), action: addItem)
+                    .disabled(newItem.trimmingCharacters(in: .whitespaces).isEmpty)
+                Spacer()
+                Button(L("Delete", "Zmazať"), action: removeSelected)
+                    .disabled(selection == nil)
+            }
+        }
+        .padding(20)
+    }
+
+    private func addItem() {
+        add(newItem)
+        newItem = ""
+    }
+
+    private func removeSelected() {
+        guard let s = selection else { return }
+        items = items.filter { $0 != s }
+        selection = nil
+    }
+}
+
+// MARK: - aplikácia
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let backend = Backend()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        signal(SIGPIPE, SIG_IGN)  // zápis do skončeného pomocného procesu nesmie zhodiť appku
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) { backend.stop() }
+}
+
+@main
+struct PwkeyApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
+
+    var body: some Scene {
+        Window("pwkey", id: "main") {
+            ContentView(backend: delegate.backend)
+        }
+        .windowResizability(.contentSize)
+        Settings {
+            SettingsView()
+        }
+    }
+}
