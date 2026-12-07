@@ -10,6 +10,7 @@ Použitie:
     pwkey.py --spell         # len vypíše heslo s názvami zameniteľných znakov
     pwkey.py --test          # napíše na cieľovom PC všetky ASCII znaky (overenie rozloženia)
     pwkey.py --ping          # overí spojenie s Arduinom
+    pwkey.py --flash         # skompiluje a nahrá firmvér do Arduina (cez arduino-cli z Arduino IDE)
     pwkey.py --serve         # pomocný proces pre okno pwkey.app (JSON riadky na stdin/stdout)
 
 Bez externých závislostí (len štandardná knižnica Pythonu, macOS).
@@ -22,6 +23,10 @@ import fcntl
 import glob
 import json
 import os
+import re
+import shutil
+import tempfile
+from pathlib import Path
 import select
 import subprocess
 import sys
@@ -265,6 +270,97 @@ def done_message(pw, user, layout, enter, ok_line):
     return msg + lock_notes(ok_line)
 
 
+# --------------------------------------------------------------------------- nahratie firmvéru
+
+DUE_FQBN = "arduino:sam:arduino_due_x_dbg"  # Arduino Due (Programming Port)
+ARDUINO_CLI_PATHS = [
+    "/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli",
+    "/opt/homebrew/bin/arduino-cli",
+    "/usr/local/bin/arduino-cli",
+]
+
+
+def default_firmware_dir():
+    return Path(__file__).resolve().parent.parent / "firmware" / "pwkey"
+
+
+def firmware_version(src):
+    """FW_VERSION zo zdrojáku firmvéru (napr. "1.2")."""
+    m = re.search(r'#define\s+FW_VERSION\s+"([0-9.]+)"', (Path(src) / "pwkey.ino").read_text())
+    return m.group(1) if m else None
+
+
+def arduino_cli():
+    """Príkaz arduino-cli (z Arduino IDE alebo Homebrew) aj s konfiguráciou Arduino IDE."""
+    for path in [os.environ.get("PWKEY_ARDUINO_CLI")] + ARDUINO_CLI_PATHS + [shutil.which("arduino-cli")]:
+        if path and os.access(path, os.X_OK):
+            cmd = [path]
+            cfg = Path.home() / ".arduinoIDE" / "arduino-cli.yaml"
+            if cfg.exists():
+                cmd += ["--config-file", str(cfg)]
+            return cmd
+    raise PwkeyError(tr("Nenašiel som arduino-cli. Nainštaluj Arduino IDE (arduino.cc/en/software).",
+                        "arduino-cli not found. Install Arduino IDE (arduino.cc/en/software)."))
+
+
+def _run(cmd, timeout):
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return res.returncode, (res.stdout + res.stderr).strip()
+
+
+def due_port(cli, hint=None):
+    """Port Programming portu Due podľa USB VID/PID (funguje aj s prázdnym Arduinom)."""
+    code, out = _run(cli + ["board", "list", "--format", "json"], 60)
+    ports = []
+    if code == 0:
+        data = json.loads(out[out.find("{"):] or "{}")
+        for entry in data.get("detected_ports", []):
+            if any(b.get("fqbn") == DUE_FQBN for b in entry.get("matching_boards", [])):
+                ports.append(entry["port"]["address"])
+    if hint in ports or (not ports and hint and os.path.exists(hint)):
+        return hint
+    if ports:
+        return ports[0]
+    raise PwkeyError(tr("Arduino Due sa nenašlo. Je jeho Programming port pripojený do Macu?",
+                        "Arduino Due not found. Is its Programming port connected to this Mac?"))
+
+
+def flash_firmware(src=None, hint=None, log=lambda msg: None):
+    """Skompiluje a nahrá firmvér. Vráti (port, verzia hlásená Arduinom).
+
+    Nahrávanie Due najprv vymaže (arduino-cli to robí cez 1200 baud). Keď nahrávanie zlyhá,
+    Arduino ostane prázdne, preto sa skúša dvakrát; znova spustiť sa dá kedykoľvek."""
+    src = Path(src) if src else default_firmware_dir()
+    if not (src / "pwkey.ino").exists():
+        raise PwkeyError(tr(f"Nenašiel som firmvér v {src}.", f"Firmware source not found in {src}."))
+    cli = arduino_cli()
+    port = due_port(cli, hint)
+    with tempfile.TemporaryDirectory(prefix="pwkey-fw-") as build:
+        log(tr("Kompilujem firmvér…", "Compiling firmware…"))
+        compile_cmd = cli + ["compile", "--fqbn", DUE_FQBN, "--build-path", build, str(src)]
+        code, out = _run(compile_cmd, 600)
+        if code and "arduino:sam" in out and ("not installed" in out or "not found" in out):
+            log(tr("Inštalujem Arduino SAM Boards…", "Installing Arduino SAM Boards…"))
+            _run(cli + ["core", "update-index"], 300)
+            _run(cli + ["core", "install", "arduino:sam"], 900)
+            code, out = _run(compile_cmd, 600)
+        if code:
+            raise PwkeyError(tr("Kompilácia zlyhala:", "Compilation failed:") + "\n" + "\n".join(out.splitlines()[-6:]))
+        for attempt in (1, 2):
+            log(tr(f"Nahrávam do {port}…", f"Uploading to {port}…"))
+            code, out = _run(cli + ["upload", "--fqbn", DUE_FQBN, "-p", port, "--input-dir", build], 180)
+            if code == 0:
+                break
+            time.sleep(2)
+            port = due_port(cli, port)
+        else:
+            raise PwkeyError(tr("Nahrávanie zlyhalo (skús znova):", "Upload failed (try again):")
+                             + "\n" + "\n".join(out.splitlines()[-6:]))
+    time.sleep(1.5)
+    with connect(port) as p:
+        return port, p.fw
+
+
 # --------------------------------------------------------------------------- okno (--serve)
 
 KEYS = {"tab": "Tab", "enter": "Enter", "none": ""}  # oddeľovač medzi poľami / kláves na konci
@@ -342,6 +438,7 @@ class Session:
     def __init__(self, port_path=None):
         self.port_path = port_path
         self.port = None
+        self.last_path = port_path
 
     def close(self):
         if self.port:
@@ -367,7 +464,19 @@ class Session:
     def ensure(self):
         if not self.alive():
             self.port = find_port(self.port_path)
+            self.last_path = self.port.path
         return self.port
+
+    def flash(self, req):
+        self.close()  # arduino-cli potrebuje port pre seba
+        port, fw = flash_firmware(req.get("source"), self.last_path)
+        self.last_path = port
+        ver = firmware_version(req.get("source") or default_firmware_dir())
+        if ver and fw != ver:
+            raise PwkeyError(tr(f"Nahrané, ale Arduino hlási verziu {fw} namiesto {ver}.",
+                                f"Uploaded, but the Arduino reports version {fw} instead of {ver}."))
+        return {"ok": True, "fw": fw,
+                "msg": tr(f"Firmvér {fw} je nahratý v Arduine.", f"Firmware {fw} uploaded to the Arduino.")}
 
     def status(self):
         port = self.ensure()
@@ -448,6 +557,8 @@ def serve(port_path=None, stdin=None, stdout=None):
                     resp = sess.type(req)
                 elif op == "text":
                     resp = sess.text(req)
+                elif op == "flash":
+                    resp = sess.flash(req)
                 else:
                     resp = {"ok": False, "error": tr(f"Neznámy príkaz {op!r}.", f"Unknown command {op!r}.")}
             except PwkeyError as exc:
@@ -464,6 +575,7 @@ def serve(port_path=None, stdin=None, stdout=None):
             stdout.flush()
     finally:
         sess.close()
+        LANG = "sk"
 
 
 # --------------------------------------------------------------------------- main
@@ -492,6 +604,7 @@ def parse_args(argv):
     g.add_argument("--spell", action="store_true", help="len vypísať heslo po znakoch s názvami")
     g.add_argument("--test", action="store_true", help="napísať všetky ASCII znaky (test rozloženia)")
     g.add_argument("--ping", action="store_true", help="len overiť spojenie s Arduinom")
+    g.add_argument("--flash", action="store_true", help="skompilovať a nahrať firmvér do Arduina (arduino-cli)")
     g.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)  # pre pwkey.app
     a = p.parse_args(argv)
     if not 5 <= a.delay <= 200:
@@ -502,6 +615,11 @@ def parse_args(argv):
 def run(a):
     if a.serve:
         serve(a.port)
+        return
+
+    if a.flash:
+        port, fw = flash_firmware(hint=a.port, log=print)
+        print(f"Hotovo: firmvér {fw} nahratý ({port}).")
         return
 
     if a.ping:

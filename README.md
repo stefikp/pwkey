@@ -36,7 +36,7 @@ from the Mac gets typed on the target computer, exactly, with the right keyboard
 - ⚡ **Instant repeat**: the app keeps the connection open, so the next password types immediately.
 - 🔒 **Nothing stored on the device**: the password lives only in the Arduino's RAM and is wiped after typing.
 - 🌍 **English or Slovak UI**: English by default, switch in Settings.
-- 🔄 **Update check**: tells you when a new app or Arduino firmware version is on GitHub and updates the app in one click.
+- 🔄 **Updates**: tells you when a new app or Arduino firmware version is on GitHub, updates the app and uploads the firmware to the Arduino in one click.
 - 🧪 **Tested without hardware**: the firmware is compiled and simulated on the Mac.
 
 ## How it works
@@ -73,6 +73,10 @@ No extra Python packages or Arduino libraries are needed.
 2. Open `firmware/pwkey/pwkey.ino`.
 3. Board: **Arduino Due (Programming Port)**. Port: the `/dev/cu.usbmodem…` of the Programming port.
 4. Click **Upload**.
+
+Once pwkey.app is installed, it can do this for you: **Settings → General → Upload to Arduino…**
+(or `python3 mac/pwkey.py --flash`). It uses the `arduino-cli` that comes with Arduino IDE
+and installs the SAM board package if it is missing.
 
 > [!WARNING]
 > Never open the Due's Programming port at **1200 baud**: that erases its flash.
@@ -127,8 +131,11 @@ You can also use **pwkey → Check for Updates…** or the button in **Settings 
   latest changes, **Update** runs `git pull` in the folder the app was built from, rebuilds the
   app and restarts it. If the app was not built from a git clone, **Download** opens this page.
 - **New Arduino firmware:** an orange bar tells you which version the Arduino has and which is
-  available. Quit pwkey and upload `firmware/pwkey/pwkey.ino` with Arduino IDE
-  (see [Flash the firmware](#1-flash-the-firmware)).
+  available. Click **Upload to Arduino**: pwkey releases the port, compiles the firmware,
+  uploads it and checks the version the Arduino reports. It takes about a minute; don't unplug
+  the Arduino meanwhile. If the upload fails (the Due is then empty), just click **Try again**.
+  Requires Arduino IDE to be installed. If the bar says *Update pwkey first*, update the app,
+  then upload.
 - Turn off automatic checks in **Settings → General**. The check only downloads two public
   files from this repository; nothing about you or your computers is sent.
 
@@ -150,6 +157,7 @@ python3 mac/pwkey.py -u admin -e # type "admin", Tab, password from the clipboar
 | `--arm` | type only after the button on the Arduino is pressed (see below) |
 | `--spell` | print the password character by character with names (in Slovak) |
 | `--test` | type all printable ASCII characters (layout test) |
+| `--flash` | compile the firmware and upload it to the Arduino (needs Arduino IDE) |
 | `-d 40` | slower typing (ms between key presses, default 20) |
 | `--keep` | do not clear the clipboard afterwards |
 | `--notify` | show a macOS notification with the result |
@@ -220,7 +228,7 @@ Choose the layout that is set **on the target computer**:
 ## Development
 
 ```bash
-python3 tests/test_all.py      # 27 tests, no hardware needed (uses clang++)
+python3 tests/test_all.py      # 28 tests, no hardware needed (uses clang++)
 python3 tools/gen_layouts.py   # regenerate firmware/pwkey/layouts.h after changing layouts
 ```
 

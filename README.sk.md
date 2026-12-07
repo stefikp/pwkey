@@ -43,6 +43,10 @@ neukladá. Mac skript po úspešnom odoslaní vymaže heslo zo schránky.
 4. Doska: **Arduino Due (Programming Port)**. Port: `/dev/cu.usbmodem…` (Programming port).
 5. **Upload**.
 
+Keď už máš nainštalovanú pwkey.app, urobí to za teba: **Settings → General → Upload to Arduino…**
+(alebo `python3 mac/pwkey.py --flash`). Použije `arduino-cli` z Arduino IDE a chýbajúci balík
+SAM Boards doinštaluje.
+
 > ⚠️ Programming port nikdy neotváraj na **1200 baud**: Due by si vymazal flash.
 > Skript používa vždy 115200.
 
@@ -97,8 +101,11 @@ pwkey pri štarte (a potom každých 12 hodín) zistí na GitHube, či je nová 
 * **Nová verzia aplikácie:** hore v okne sa objaví modrý pruh. **What's new / Čo je nové**
   ukáže zmeny, **Update / Aktualizovať** spustí `git pull` v priečinku, z ktorého bola appka
   zostavená, znova ju zostaví a reštartuje.
-* **Nový firmvér Arduina:** oranžový pruh ukáže verziu v Arduine a dostupnú verziu. Zavri
-  pwkey a nahraj `firmware/pwkey/pwkey.ino` cez Arduino IDE (kapitola 1).
+* **Nový firmvér Arduina:** oranžový pruh ukáže verziu v Arduine a dostupnú verziu.
+  **Upload to Arduino / Nahrať do Arduina** uvoľní port, firmvér skompiluje, nahrá a overí verziu,
+  ktorú Arduino hlási. Trvá to asi minútu, Arduino medzitým neodpájaj. Ak nahrávanie zlyhá
+  (Due je potom prázdne), stlač **Try again / Skúsiť znova**. Treba mať nainštalované Arduino IDE.
+  Ak pruh hlási *Najprv aktualizuj pwkey*, aktualizuj aplikáciu a potom nahraj firmvér.
 * Automatickú kontrolu vypneš v **Settings → General**. Kontrola len stiahne dva verejné súbory
   z repa, nič o tebe ani o počítačoch sa neposiela.
 * Novú verziu vydáš zvýšením čísla v súbore `VERSION` (a pri zmene firmvéru `FW_VERSION`
@@ -134,6 +141,7 @@ python3 mac/pwkey.py
 | `--arm` | napíše sa až po stlačení tlačidla na Arduine (pozri nižšie) |
 | `--spell` | len vypíše heslo po znakoch: `l = malé L`, `I = veľké i`, `\| = zvislá čiara`… |
 | `--test` | napíše všetky ASCII znaky (test rozloženia) |
+| `--flash` | skompiluje a nahrá firmvér do Arduina (treba Arduino IDE) |
 | `-d 40` | pomalšie písanie (ms medzi stlačeniami, predvolené 20) |
 | `--keep` | nemazať schránku |
 | `--notify` | macOS notifikácia s výsledkom (hodí sa pri klávesovej skratke) |
@@ -218,7 +226,7 @@ prijme a LED 13 rýchlo bliká. Heslo napíše až po stlačení tlačidla, max.
 
 ```bash
 python3 tools/gen_layouts.py   # po úprave rozložení pregeneruje layouts.h
-python3 tests/test_all.py      # 27 testov, netreba žiadny hardvér (potrebuje clang++)
+python3 tests/test_all.py      # 28 testov, netreba žiadny hardvér (potrebuje clang++)
 ```
 
 Testy skompilujú firmware na Macu so stubmi Arduino API. HID reporty potom

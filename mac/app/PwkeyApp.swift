@@ -152,6 +152,29 @@ final class Updater: ObservableObject {
     @Published var deviceFirmware: String?  // firmvér v pripojenom Arduine
     @Published var updating = false
     @Published var updateError: String?
+    @Published var flashing = false
+    @Published var flashResult: (ok: Bool, text: String)?
+    var backend: Backend?
+
+    /// Priečinok so zdrojákom firmvéru (z git klonu, z ktorého bola appka zostavená).
+    var firmwareSource: String? {
+        guard let d = sourceDir else { return nil }
+        let f = d + "/firmware/pwkey"
+        return FileManager.default.fileExists(atPath: f + "/pwkey.ino") ? f : nil
+    }
+
+    /// FW_VERSION v lokálnom zdrojáku – túto verziu nahrá tlačidlo Upload firmware.
+    var localFirmware: String? {
+        guard let f = firmwareSource, let ino = try? String(contentsOfFile: f + "/pwkey.ino", encoding: .utf8)
+        else { return nil }
+        return Self.parseFirmwareVersion(ino)
+    }
+
+    static func parseFirmwareVersion(_ ino: String) -> String? {
+        guard let r = ino.range(of: #"#define\s+FW_VERSION\s+"([0-9.]+)""#, options: .regularExpression)
+        else { return nil }
+        return String(ino[r]).split(separator: "\"").dropFirst().first.map(String.init)
+    }
 
     /// Aktualizovať sa dá len z git klonu (inak treba stiahnuť z GitHubu).
     var canSelfUpdate: Bool {
@@ -159,9 +182,47 @@ final class Updater: ObservableObject {
         return FileManager.default.fileExists(atPath: d + "/.git")
     }
 
+    /// Najnovší známy firmvér: z GitHubu alebo z lokálneho zdrojáku.
+    var newestFirmware: String? {
+        [latestFirmware, localFirmware].compactMap { $0 }.max { isNewer($1, than: $0) }
+    }
+
     var firmwareOutdated: Bool {
-        guard let fw = latestFirmware, let dev = deviceFirmware else { return false }
+        guard let fw = newestFirmware, let dev = deviceFirmware else { return false }
         return isNewer(fw, than: dev)
+    }
+
+    /// Lokálny zdroják je novší ako firmvér v Arduine -> dá sa rovno nahrať.
+    var canFlashNewer: Bool {
+        guard let local = localFirmware, let dev = deviceFirmware else { return false }
+        return isNewer(local, than: dev)
+    }
+
+    /// Opýta sa, skompiluje a nahrá firmvér cez pwkey.py (arduino-cli z Arduino IDE).
+    func confirmAndFlash() {
+        guard let src = firmwareSource, let backend, !flashing else { return }
+        let a = NSAlert()
+        a.messageText = L("Upload firmware \(localFirmware ?? "") to the Arduino?",
+                          "Nahrať firmvér \(localFirmware ?? "") do Arduina?")
+        a.informativeText = L("It takes about a minute. Don't unplug the Arduino meanwhile. "
+                              + "If it fails, just try again.",
+                              "Trvá to asi minútu. Arduino medzitým neodpájaj. Ak to zlyhá, skús to znova.")
+        a.addButton(withTitle: L("Upload", "Nahrať"))
+        a.addButton(withTitle: L("Cancel", "Zrušiť"))
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        flashing = true
+        flashResult = nil
+        Task {
+            let resp = await backend.request(["op": "flash", "source": src])
+            flashing = false
+            if resp["ok"] as? Bool == true {
+                if let fw = resp["fw"] as? String { deviceFirmware = fw }
+                flashResult = (true, resp["msg"] as? String ?? L("Done.", "Hotovo."))
+            } else {
+                flashResult = (false, resp["error"] as? String ?? L("Unknown error.", "Neznáma chyba."))
+                NSSound.beep()
+            }
+        }
     }
 
     private func fetch(_ path: String) async -> String? {
@@ -177,9 +238,8 @@ final class Updater: ObservableObject {
     func check(manual: Bool) async {
         guard !demoMode else { return }
         let v = await fetch("VERSION")?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let ino = await fetch("firmware/pwkey/pwkey.ino"),
-           let r = ino.range(of: #"#define\s+FW_VERSION\s+"([0-9.]+)""#, options: .regularExpression) {
-            latestFirmware = String(ino[r]).split(separator: "\"")[1].description
+        if let ino = await fetch("firmware/pwkey/pwkey.ino"), let fw = Self.parseFirmwareVersion(ino) {
+            latestFirmware = fw
         }
         guard let v, !v.isEmpty else {
             if manual {
@@ -401,6 +461,8 @@ struct ContentView: View {
         ]
     }
 
+    /// Zaneprázdnené: píše sa alebo sa nahráva firmvér.
+    private var working: Bool { busy || updater.flashing }
     private var userT: String { user.trimmingCharacters(in: .whitespaces) }
     private var pwT: String { password.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var nameList: [String] { Names.decode(names) }
@@ -431,7 +493,7 @@ struct ContentView: View {
                     .fixedSize()
                     .help(L("Saved names", "Uložené mená"))
                     Button { send(.user) } label: { Text(L("User only", "Len meno")).frame(width: 96) }
-                        .disabled(busy || userT.isEmpty)
+                        .disabled(working || userT.isEmpty)
                         .help(L("Types only the user name (and the “At the end” key)", "Napíše len meno (a kláves „Na konci“)"))
                 }
                 HStack(spacing: 6) {
@@ -453,7 +515,7 @@ struct ContentView: View {
                     .buttonStyle(.borderless)
                     .help(reveal ? L("Hide password", "Skryť heslo") : L("Show password", "Ukázať heslo"))
                     Button { send(.password) } label: { Text(L("Password only", "Len heslo")).frame(width: 96) }
-                        .disabled(busy || pwT.isEmpty)
+                        .disabled(working || pwT.isEmpty)
                         .help(L("Types only the password (and the “At the end” key)", "Napíše len heslo (a kláves „Na konci“)"))
                 }
                 Picker(L("Between user and password:", "Medzi menom a heslom:"), selection: $sep) {
@@ -514,7 +576,7 @@ struct ContentView: View {
                 Text("\(command.count) \(L("characters", "znakov"))").font(.callout).foregroundStyle(.secondary)
                 Button(L("Type text", "Napísať text"), action: sendText)
                     .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(busy || commandEmpty)
+                    .disabled(working || commandEmpty)
                     .help(L("Types the text on the target computer (⌘↩). Each line ends with Enter.", "Napíše text na cieľovom počítači (⌘↩). Každý riadok končí Enterom."))
             }
 
@@ -529,11 +591,11 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                 Spacer()
-                if busy { ProgressView().controlSize(.small) }
+                if working { ProgressView().controlSize(.small) }
                 Button(mainTitle) { send(.both) }
                     .keyboardShortcut(.defaultAction)
                     .controlSize(.large)
-                    .disabled(busy || (userT.isEmpty && pwT.isEmpty))
+                    .disabled(working || (userT.isEmpty && pwT.isEmpty))
             }
 
             if let r = result {
@@ -563,7 +625,10 @@ struct ContentView: View {
             }
         }
         .task { await pollStatus() }
-        .task { await checkForUpdatesPeriodically() }
+        .task {
+            updater.backend = backend
+            await checkForUpdatesPeriodically()
+        }
     }
 
     @ViewBuilder private var banners: some View {
@@ -598,16 +663,47 @@ struct ContentView: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        if updater.firmwareOutdated, let fw = updater.latestFirmware, let dev = updater.deviceFirmware {
+        if updater.flashing {
             HStack(spacing: 10) {
-                Image(systemName: "cpu").foregroundStyle(.orange).font(.title3)
-                Text(L("Arduino firmware \(fw) is available (the Arduino has \(dev)). "
-                        + "Quit pwkey and upload firmware/pwkey/pwkey.ino with Arduino IDE.",
-                       "Je dostupný firmvér \(fw) (Arduino má \(dev)). "
-                        + "Zavri pwkey a nahraj firmware/pwkey/pwkey.ino cez Arduino IDE."))
+                ProgressView().controlSize(.small)
+                Text(L("Uploading firmware… Don't unplug the Arduino (about 1 minute).",
+                       "Nahrávam firmvér… Arduino neodpájaj (asi 1 minúta)."))
+                Spacer()
+            }
+            .padding(10)
+            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        } else if let r = updater.flashResult {
+            HStack(spacing: 10) {
+                Label(r.text, systemImage: r.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(r.ok ? Color.green : Color.red)
+                    .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Button(L("How to", "Návod")) { NSWorkspace.shared.open(Updater.firmwareHelp) }
+                if !r.ok, updater.firmwareSource != nil {
+                    Button(L("Try again", "Skúsiť znova")) { updater.confirmAndFlash() }
+                }
+                Button { updater.flashResult = nil } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless)
+            }
+            .padding(10)
+            .background((r.ok ? Color.green : Color.red).opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+        } else if updater.firmwareOutdated, let fw = updater.newestFirmware, let dev = updater.deviceFirmware {
+            HStack(spacing: 10) {
+                Image(systemName: "cpu").foregroundStyle(.orange).font(.title3)
+                Text(updater.canFlashNewer
+                     ? L("Arduino firmware \(fw) is available (the Arduino has \(dev)).",
+                         "Je dostupný firmvér \(fw) (Arduino má \(dev)).")
+                     : L("Arduino firmware \(fw) is available (the Arduino has \(dev)). Update pwkey first.",
+                         "Je dostupný firmvér \(fw) (Arduino má \(dev)). Najprv aktualizuj pwkey."))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                if updater.canFlashNewer {
+                    Button(L("Upload to Arduino", "Nahrať do Arduina")) { updater.confirmAndFlash() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(busy)
+                } else {
+                    Button(L("How to", "Návod")) { NSWorkspace.shared.open(Updater.firmwareHelp) }
+                }
             }
             .padding(10)
             .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
@@ -650,9 +746,9 @@ struct ContentView: View {
 
     private func pollStatus() async {
         while !Task.isCancelled {
-            if !busy {
+            if !working {
                 let resp = await backend.request(["op": "status"])
-                if !busy {
+                if !working {
                     apply(resp)
                     if resp["ok"] as? Bool == true, let m = resp["msg"] as? String { statusText = m }
                     if let fw = resp["fw"] as? String { updater.deviceFirmware = fw }
@@ -664,7 +760,7 @@ struct ContentView: View {
     }
 
     private func sendText() {
-        guard !busy, !commandEmpty else { return }
+        guard !working, !commandEmpty else { return }
         run(["op": "text", "text": command, "enter": cmdEnter, "layout": layout]) {}
     }
 
@@ -692,7 +788,7 @@ struct ContentView: View {
     private func send(_ what: What) {
         let u = what == .password ? "" : userT
         let p = what == .user ? "" : pwT
-        guard !busy, !(u.isEmpty && p.isEmpty) else { return }
+        guard !working, !(u.isEmpty && p.isEmpty) else { return }
         let req: [String: Any] = [
             "op": "type", "user": u, "pw": p, "sep": sep.rawValue, "end": end.rawValue, "layout": layout,
         ]
@@ -723,8 +819,17 @@ struct SettingsView: View {
                 LabeledContent(L("Version:", "Verzia:")) {
                     Text("\(updater.current) (\(updater.commit))").textSelection(.enabled)
                 }
-                if let fw = updater.deviceFirmware {
-                    LabeledContent(L("Arduino firmware:", "Firmvér Arduina:")) { Text(fw) }
+                LabeledContent(L("Arduino firmware:", "Firmvér Arduina:")) {
+                    Text(updater.deviceFirmware ?? L("not connected", "nepripojené"))
+                }
+                LabeledContent(L("Firmware in this build:", "Firmvér v tejto verzii:")) {
+                    HStack {
+                        Text(updater.localFirmware ?? "–")
+                        Button(L("Upload to Arduino…", "Nahrať do Arduina…")) { updater.confirmAndFlash() }
+                            .disabled(updater.firmwareSource == nil || updater.flashing)
+                            .help(L("Compiles the firmware and uploads it to the Arduino (needs Arduino IDE).",
+                                    "Skompiluje firmvér a nahrá ho do Arduina (treba Arduino IDE)."))
+                    }
                 }
                 Toggle(L("Check for updates automatically", "Automaticky kontrolovať novú verziu"),
                        isOn: $autoUpdateCheck)

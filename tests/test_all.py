@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -545,6 +546,69 @@ class TestMacScript(unittest.TestCase):
         self.assertEqual("".join(bytes.fromhex(x[4]).decode() for x in typed), cmd.replace("\n", ""))
         self.assertEqual([x[2] for x in typed], ["1", "0", "1"])
         self.assertTrue(all(len(l) < 2 * 200 + 48 for l in received), "riadok sa musí zmestiť do firmvéru")
+
+    def test_flash_firmware_with_fake_arduino_cli(self):
+        """Nahratie firmvéru: nájde Due, skompiluje, nahrá, overí verziu (arduino-cli je falošný)."""
+        import io, json, tempfile, textwrap
+        master, slave = os.openpty()
+        port = os.ttyname(slave)
+
+        def fake_arduino():
+            buf = b""
+            while True:
+                try:
+                    chunk = os.read(master, 1024)
+                except OSError:
+                    return
+                if not chunk:
+                    return
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    if line.strip() == b"PING":
+                        os.write(master, b"PONG pwkey 1.2\r\n")
+
+        threading.Thread(target=fake_arduino, daemon=True).start()
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "calls.log"
+            cli = Path(tmp) / "arduino-cli"
+            cli.write_text(textwrap.dedent(f"""\
+                #!{sys.executable}
+                import json, os, sys
+                a = [x for x in sys.argv[1:]]
+                open({str(log)!r}, "a").write(" ".join(a) + "\\n")
+                if "board" in a:
+                    print(json.dumps({{"detected_ports": [
+                        {{"port": {{"address": "/dev/cu.Bluetooth"}}}},
+                        {{"matching_boards": [{{"fqbn": "arduino:sam:arduino_due_x_dbg"}}],
+                         "port": {{"address": {port!r}}}}}]}}))
+                elif "compile" in a and os.environ.get("FAKE_COMPILE_FAIL"):
+                    print("pwkey.ino:1: error: boom"); sys.exit(1)
+                """))
+            cli.chmod(0o755)
+            env = {"PWKEY_ARDUINO_CLI": str(cli)}
+            with mock.patch.dict(os.environ, env):
+                got = pwkey.flash_firmware(ROOT / "firmware/pwkey")
+                self.assertEqual(got, (port, "1.2"))
+                calls = log.read_text()
+                self.assertIn("compile --fqbn arduino:sam:arduino_due_x_dbg", calls)
+                self.assertIn(f"upload --fqbn arduino:sam:arduino_due_x_dbg -p {port}", calls)
+
+                out = io.StringIO()
+                req = {"op": "flash", "source": str(ROOT / "firmware/pwkey"), "lang": "en"}
+                pwkey.serve(None, io.StringIO(json.dumps(req) + "\n"), out)
+                resp = json.loads(out.getvalue())
+                self.assertTrue(resp["ok"], resp)
+                self.assertEqual(resp["fw"], "1.2")
+                self.assertEqual(resp["msg"], "Firmware 1.2 uploaded to the Arduino.")
+
+                os.environ["FAKE_COMPILE_FAIL"] = "1"
+                with self.assertRaises(pwkey.PwkeyError) as cm:
+                    pwkey.flash_firmware(ROOT / "firmware/pwkey")
+                self.assertIn("boom", str(cm.exception))
+                self.assertNotIn("upload", log.read_text().splitlines()[-1])
+        os.close(slave)
+        os.close(master)
 
     def test_port_is_exclusive(self):
         """Obsadený port (TIOCEXCL, okno pwkey) -> zrozumiteľná chyba.
