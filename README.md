@@ -71,7 +71,8 @@ No extra Python packages or Arduino libraries are needed.
 [latest release](https://github.com/stefikp/pwkey/releases/latest), move **pwkey.app** to
 Applications and open it. The app is not notarized by Apple, so the first time go to
 **System Settings → Privacy & Security → Open Anyway** (or run
-`xattr -dr com.apple.quarantine /Applications/pwkey.app`). Then flash the Arduino from
+`xattr -dr com.apple.quarantine /Applications/pwkey.app`). The app needs `python3` from the
+Xcode Command Line Tools; if it is missing, run `xcode-select --install`. Then flash the Arduino from
 **Settings → General → Upload to Arduino…** (needs Arduino IDE) and continue with
 [step 3](#3-type-a-password).
 

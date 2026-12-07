@@ -5,7 +5,8 @@
 **Najjednoduchšie:** stiahni `pwkey-X.Y-macos.zip` z [najnovšieho vydania](https://github.com/stefikp/pwkey/releases/latest),
 presuň **pwkey.app** do Aplikácií a otvor ju. Aplikácia nie je notarizovaná Apple, preto ju pri
 prvom otvorení povoľ v **Nastavenia systému → Súkromie a bezpečnosť → Napriek tomu otvoriť**
-(alebo `xattr -dr com.apple.quarantine /Applications/pwkey.app`). Firmvér do Arduina potom
+(alebo `xattr -dr com.apple.quarantine /Applications/pwkey.app`). Aplikácia potrebuje `python3`
+z Xcode Command Line Tools; ak chýba, nainštaluj ho cez `xcode-select --install`. Firmvér do Arduina potom
 nahráš v **Settings → General → Upload to Arduino…** (treba Arduino IDE). Ďalej pokračuj
 kapitolou 2. Ak chceš všetko zostaviť sám zo zdrojákov, postupuj od kapitoly 1.
 
