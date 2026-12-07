@@ -1,6 +1,13 @@
 # pwkey: heslo z Macu napíše Arduino Due ako USB klávesnica
 
-[🇬🇧 English version](README.md)
+[**⬇ Stiahnuť aplikáciu**](https://github.com/stefikp/pwkey/releases/latest) · [🇬🇧 English version](README.md)
+
+**Najjednoduchšie:** stiahni `pwkey-X.Y-macos.zip` z [najnovšieho vydania](https://github.com/stefikp/pwkey/releases/latest),
+presuň **pwkey.app** do Aplikácií a otvor ju. Aplikácia nie je notarizovaná Apple, preto ju pri
+prvom otvorení povoľ v **Nastavenia systému → Súkromie a bezpečnosť → Napriek tomu otvoriť**
+(alebo `xattr -dr com.apple.quarantine /Applications/pwkey.app`). Firmvér do Arduina potom
+nahráš v **Settings → General → Upload to Arduino…** (treba Arduino IDE). Ďalej pokračuj
+kapitolou 2. Ak chceš všetko zostaviť sám zo zdrojákov, postupuj od kapitoly 1.
 
 <p align="center"><img src="docs/pwkey-app.png" alt="Okno pwkey" width="560"></p>
 
@@ -99,8 +106,9 @@ pwkey pri štarte (a potom každých 12 hodín) zistí na GitHube, či je nová 
 **pwkey → Check for Updates…** alebo tlačidlom v **Settings → General**.
 
 * **Nová verzia aplikácie:** hore v okne sa objaví modrý pruh. **What's new / Čo je nové**
-  ukáže zmeny, **Update / Aktualizovať** spustí `git pull` v priečinku, z ktorého bola appka
-  zostavená, znova ju zostaví a reštartuje.
+  ukáže zmeny. Ak si appku zostavil sám, **Update / Aktualizovať** spustí `git pull`
+  v priečinku projektu, znova ju zostaví a reštartuje. Ak si ju stiahol, **Download / Stiahnuť**
+  otvorí najnovšie vydanie a starú pwkey.app nahradíš novou.
 * **Nový firmvér Arduina:** oranžový pruh ukáže verziu v Arduine a dostupnú verziu.
   **Upload to Arduino / Nahrať do Arduina** uvoľní port, firmvér skompiluje, nahrá a overí verziu,
   ktorú Arduino hlási. Trvá to asi minútu, Arduino medzitým neodpájaj. Ak nahrávanie zlyhá
@@ -109,7 +117,8 @@ pwkey pri štarte (a potom každých 12 hodín) zistí na GitHube, či je nová 
 * Automatickú kontrolu vypneš v **Settings → General**. Kontrola len stiahne dva verejné súbory
   z repa, nič o tebe ani o počítačoch sa neposiela.
 * Novú verziu vydáš zvýšením čísla v súbore `VERSION` (a pri zmene firmvéru `FW_VERSION`
-  v `pwkey.ino`) a pushnutím do `main`.
+  v `pwkey.ino`) a pushnutím do `main`. GitHub Actions potom spustí testy, zostaví
+  univerzálnu pwkey.app a vytvorí GitHub Release `vX.Y` so zipom.
 
 ## 3. Mac klient v termináli
 

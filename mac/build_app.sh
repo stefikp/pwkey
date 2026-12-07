@@ -1,6 +1,9 @@
 #!/bin/bash
 # Zostaví pwkey.app (okno na zadanie mena a hesla) a nainštaluje ju do ~/Applications.
 # Treba len Xcode Command Line Tools (swiftc). Spusti znova po každej zmene pwkey.py.
+#
+# PWKEY_RELEASE=1: zostavenie pre GitHub Release – univerzálna appka (Apple Silicon + Intel),
+# bez cesty k zdrojákom (aktualizuje sa stiahnutím z Releases) a bez inštalácie do ~/Applications.
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(cd .. && pwd)"
@@ -8,15 +11,25 @@ APP="$ROOT/build/pwkey.app"
 TMP="$(mktemp -d)"
 VERSION="$(tr -d '[:space:]' < "$ROOT/VERSION")"
 COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+RELEASE="${PWKEY_RELEASE:-0}"
 trap 'rm -rf "$TMP"' EXIT
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 echo "• kompilujem…"
-swiftc -swift-version 5 -O -parse-as-library -target "$(uname -m)-apple-macos14.0" \
-    app/PwkeyApp.swift -o "$APP/Contents/MacOS/pwkey"
+if [ "$RELEASE" = 1 ]; then ARCHS="arm64 x86_64"; else ARCHS="$(uname -m)"; fi
+BINS=()
+for arch in $ARCHS; do
+    swiftc -swift-version 5 -O -parse-as-library -target "$arch-apple-macos14.0" \
+        app/PwkeyApp.swift -o "$TMP/pwkey-$arch"
+    BINS+=("$TMP/pwkey-$arch")
+done
+lipo -create "${BINS[@]}" -output "$APP/Contents/MacOS/pwkey"
 cp pwkey.py "$APP/Contents/Resources/pwkey.py"
+# zdroják firmvéru, aby appka vedela nahrať firmvér aj bez stiahnutého projektu
+mkdir -p "$APP/Contents/Resources/firmware/pwkey"
+cp "$ROOT"/firmware/pwkey/*.ino "$ROOT"/firmware/pwkey/*.h "$APP/Contents/Resources/firmware/pwkey/"
 
 echo "• ikona…"
 swiftc -swift-version 5 app/make_icon.swift -o "$TMP/make_icon"
@@ -39,12 +52,17 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>PwkeyCommit</key><string>$COMMIT</string>
-  <key>PwkeySourceDir</key><string>$ROOT</string>
+$( [ "$RELEASE" = 1 ] || echo "  <key>PwkeySourceDir</key><string>$ROOT</string>" )
 </dict>
 </plist>
 PLIST
 
 codesign --force --sign - "$APP" >/dev/null 2>&1
+
+if [ "$RELEASE" = 1 ]; then
+    echo "✓ hotovo: $APP (verzia $VERSION, $COMMIT, $(lipo -archs "$APP/Contents/MacOS/pwkey"))"
+    exit 0
+fi
 
 DEST="$HOME/Applications/pwkey.app"
 mkdir -p "$HOME/Applications"

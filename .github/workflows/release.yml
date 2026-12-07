@@ -1,0 +1,65 @@
+# Keď sa na main zmení súbor VERSION (alebo ručne cez Actions → Release → Run workflow),
+# spustí testy, zostaví univerzálnu pwkey.app a vydá GitHub Release vX.Y so zipom.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Version
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="$(tr -d '[:space:]' < VERSION)"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "Release v$V already exists, nothing to do."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Tests
+        if: steps.v.outputs.exists != 'true'
+        run: python3 tests/test_all.py
+
+      - name: Build pwkey.app
+        if: steps.v.outputs.exists != 'true'
+        run: PWKEY_RELEASE=1 mac/build_app.sh
+
+      - name: Package
+        if: steps.v.outputs.exists != 'true'
+        run: |
+          cd build
+          ditto -c -k --keepParent pwkey.app "pwkey-${{ steps.v.outputs.version }}-macos.zip"
+
+      - name: Release notes
+        if: steps.v.outputs.exists != 'true'
+        run: |
+          V="${{ steps.v.outputs.version }}"
+          sed "s/VERSION/$V/g" .github/release-notes.md > notes.md
+          PREV="$(git tag --list 'v*' --sort=-v:refname | head -1)"
+          echo -e "\n## Changes\n" >> notes.md
+          if [ -n "$PREV" ]; then RANGE="$PREV..HEAD"; else RANGE="-20"; fi
+          git log --no-merges --pretty='- %s' $RANGE >> notes.md
+
+      - name: Publish release
+        if: steps.v.outputs.exists != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${{ steps.v.outputs.version }}"
+          gh release create "v$V" "build/pwkey-$V-macos.zip" \
+            --title "pwkey $V" --notes-file notes.md --target "$GITHUB_SHA"

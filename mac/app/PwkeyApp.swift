@@ -139,6 +139,7 @@ func isNewer(_ a: String, than b: String) -> Bool {
 @MainActor
 final class Updater: ObservableObject {
     static let repo = URL(string: "https://github.com/stefikp/pwkey")!
+    static let releases = URL(string: "https://github.com/stefikp/pwkey/releases/latest")!
     static let changes = URL(string: "https://github.com/stefikp/pwkey/commits/main")!
     static let firmwareHelp = URL(string: "https://github.com/stefikp/pwkey#1-flash-the-firmware")!
     private static let raw = "https://raw.githubusercontent.com/stefikp/pwkey/main/"
@@ -156,11 +157,13 @@ final class Updater: ObservableObject {
     @Published var flashResult: (ok: Bool, text: String)?
     var backend: Backend?
 
-    /// Priečinok so zdrojákom firmvéru (z git klonu, z ktorého bola appka zostavená).
+    /// Priečinok so zdrojákom firmvéru: z git klonu, z ktorého bola appka zostavená,
+    /// inak kópia pribalená v appke (verzia stiahnutá z GitHub Releases).
     var firmwareSource: String? {
-        guard let d = sourceDir else { return nil }
-        let f = d + "/firmware/pwkey"
-        return FileManager.default.fileExists(atPath: f + "/pwkey.ino") ? f : nil
+        let candidates = [sourceDir.map { $0 + "/firmware/pwkey" },
+                          Bundle.main.resourcePath.map { $0 + "/firmware/pwkey" }]
+        return candidates.compactMap { $0 }
+            .first { FileManager.default.fileExists(atPath: $0 + "/pwkey.ino") }
     }
 
     /// FW_VERSION v lokálnom zdrojáku – túto verziu nahrá tlačidlo Upload firmware.
@@ -649,7 +652,10 @@ struct ContentView: View {
                             .help(L("Downloads the new version (git pull), rebuilds and restarts pwkey.",
                                     "Stiahne novú verziu (git pull), zostaví ju a reštartuje pwkey."))
                     } else {
-                        Button(L("Download", "Stiahnuť")) { NSWorkspace.shared.open(Updater.repo) }
+                        Button(L("Download", "Stiahnuť")) { NSWorkspace.shared.open(Updater.releases) }
+                            .buttonStyle(.borderedProminent)
+                            .help(L("Opens the latest release on GitHub. Replace pwkey.app with the new one.",
+                                    "Otvorí najnovšie vydanie na GitHube. Starú pwkey.app nahraď novou."))
                     }
                 }
             }

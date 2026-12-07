@@ -7,7 +7,7 @@
 No more squinting at `I l 1 |` in a long random password. Paste it into a window
 on your Mac, click Type, and the Arduino types it on the other computer, key by key.
 
-[🇸🇰 Slovenská verzia](README.sk.md)
+[**⬇ Download the app**](https://github.com/stefikp/pwkey/releases/latest) · [🇸🇰 Slovenská verzia](README.sk.md)
 
 <img src="docs/pwkey-app.png" alt="The pwkey app window" width="640">
 
@@ -66,6 +66,16 @@ or AltGr where needed.
 No extra Python packages or Arduino libraries are needed.
 
 ## Quick start
+
+**Easiest:** download `pwkey-X.Y-macos.zip` from the
+[latest release](https://github.com/stefikp/pwkey/releases/latest), move **pwkey.app** to
+Applications and open it. The app is not notarized by Apple, so the first time go to
+**System Settings → Privacy & Security → Open Anyway** (or run
+`xattr -dr com.apple.quarantine /Applications/pwkey.app`). Then flash the Arduino from
+**Settings → General → Upload to Arduino…** (needs Arduino IDE) and continue with
+[step 3](#3-type-a-password).
+
+To build everything yourself from source, follow these steps:
 
 ### 1. Flash the firmware
 
@@ -128,8 +138,9 @@ pwkey checks GitHub for a new version when it starts (and every 12 hours while i
 You can also use **pwkey → Check for Updates…** or the button in **Settings → General**.
 
 - **New app version:** a blue bar appears at the top of the window. **What's new** shows the
-  latest changes, **Update** runs `git pull` in the folder the app was built from, rebuilds the
-  app and restarts it. If the app was not built from a git clone, **Download** opens this page.
+  latest changes. If you built the app yourself, **Update** runs `git pull` in the project
+  folder, rebuilds the app and restarts it. If you downloaded it, **Download** opens the latest
+  release; replace pwkey.app with the new one.
 - **New Arduino firmware:** an orange bar tells you which version the Arduino has and which is
   available. Click **Upload to Arduino**: pwkey releases the port, compiles the firmware,
   uploads it and checks the version the Arduino reports. It takes about a minute; don't unplug
@@ -246,8 +257,11 @@ mac/build_app.sh && PWKEY_DEMO=1 PWKEY_SNAPSHOT="$PWD/docs/pwkey-app.png" \
 ```
 
 **Releasing a new version:** raise the number in `VERSION` (app) and, if the firmware changed,
-`FW_VERSION` in `firmware/pwkey/pwkey.ino`, then push to `main`. Installed apps will offer the
-update. Commits that don't change `VERSION` (e.g. documentation) don't trigger it.
+`FW_VERSION` in `firmware/pwkey/pwkey.ino`, then push to `main`. The
+[Release workflow](.github/workflows/release.yml) runs the tests, builds a universal
+pwkey.app (`PWKEY_RELEASE=1 mac/build_app.sh`) and publishes GitHub Release `vX.Y` with the zip.
+Installed apps will offer the update. Commits that don't change `VERSION` (e.g. documentation)
+don't trigger it.
 
 ### Project layout
 
