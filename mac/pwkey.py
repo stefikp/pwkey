@@ -81,6 +81,7 @@ class SerialPort:
             os.close(self.fd)
             raise
         self.buf = b""
+        self.fw = None  # verzia firmvéru z odpovede PONG
 
     def close(self):
         os.close(self.fd)
@@ -141,7 +142,9 @@ def connect(path):
         port.expect(["READY"], 2.5)
         for _ in range(3):
             port.write_line("PING")
-            if port.expect(["PONG pwkey"], 1.5):
+            pong = port.expect(["PONG pwkey"], 1.5)
+            if pong:
+                port.fw = pong.split()[2] if len(pong.split()) > 2 else None
                 return port
         raise PwkeyError(tr(f"Na {path} neodpovedá pwkey firmware.", f"No pwkey firmware responds on {path}."))
     except Exception:
@@ -368,7 +371,8 @@ class Session:
 
     def status(self):
         port = self.ensure()
-        return {"ok": True, "msg": tr("Arduino pripojené", "Arduino connected") + f" ({os.path.basename(port.path)})"}
+        return {"ok": True, "msg": tr("Arduino pripojené", "Arduino connected") + f" ({os.path.basename(port.path)})",
+                "fw": port.fw}
 
     def type(self, req):
         pw = str(req.get("pw") or "").strip()

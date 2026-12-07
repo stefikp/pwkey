@@ -452,6 +452,7 @@ class TestMacScript(unittest.TestCase):
         resp = [json.loads(l) for l in out.getvalue().splitlines()]
         self.assertEqual(len(resp), len(reqs) + 1)
         self.assertTrue(resp[0]["ok"] and resp[0]["connected"] and resp[0]["id"] == 1, resp[0])
+        self.assertEqual(resp[0]["fw"], "1.2", "okno potrebuje verziu firmvéru")
         self.assertTrue(resp[1]["ok"], resp[1])
         self.assertIn("Napísané: meno „admin“ + Tab + heslo (8 znakov) + Enter.", resp[1]["msg"])
         self.assertIn("Caps Lock bol zapnutý", resp[1]["msg"])

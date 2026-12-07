@@ -6,6 +6,8 @@ cd "$(dirname "$0")"
 ROOT="$(cd .. && pwd)"
 APP="$ROOT/build/pwkey.app"
 TMP="$(mktemp -d)"
+VERSION="$(tr -d '[:space:]' < "$ROOT/VERSION")"
+COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 trap 'rm -rf "$TMP"' EXIT
 
 rm -rf "$APP"
@@ -21,7 +23,7 @@ swiftc -swift-version 5 app/make_icon.swift -o "$TMP/make_icon"
 "$TMP/make_icon" "$TMP/pwkey.iconset"
 iconutil -c icns "$TMP/pwkey.iconset" -o "$APP/Contents/Resources/pwkey.icns"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -32,10 +34,12 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>pwkey</string>
   <key>CFBundleIconFile</key><string>pwkey</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.3</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>PwkeyCommit</key><string>$COMMIT</string>
+  <key>PwkeySourceDir</key><string>$ROOT</string>
 </dict>
 </plist>
 PLIST
@@ -46,4 +50,4 @@ DEST="$HOME/Applications/pwkey.app"
 mkdir -p "$HOME/Applications"
 rm -rf "$DEST"
 ditto "$APP" "$DEST"
-echo "✓ hotovo: $DEST"
+echo "✓ hotovo: $DEST (verzia $VERSION, $COMMIT)"

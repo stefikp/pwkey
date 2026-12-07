@@ -89,6 +89,21 @@ do Docku). Treba len Xcode Command Line Tools. Po zmene `pwkey.py` spusti skript
 * **Kým je okno otvorené, port je obsadený.** Arduino IDE (nahrávanie firmvéru) ani
   `pwkey.py` v termináli sa k nemu nedostanú, kým okno nezavrieš.
 
+### Nová verzia
+
+pwkey pri štarte (a potom každých 12 hodín) zistí na GitHube, či je nová verzia. Ručne cez
+**pwkey → Check for Updates…** alebo tlačidlom v **Settings → General**.
+
+* **Nová verzia aplikácie:** hore v okne sa objaví modrý pruh. **What's new / Čo je nové**
+  ukáže zmeny, **Update / Aktualizovať** spustí `git pull` v priečinku, z ktorého bola appka
+  zostavená, znova ju zostaví a reštartuje.
+* **Nový firmvér Arduina:** oranžový pruh ukáže verziu v Arduine a dostupnú verziu. Zavri
+  pwkey a nahraj `firmware/pwkey/pwkey.ino` cez Arduino IDE (kapitola 1).
+* Automatickú kontrolu vypneš v **Settings → General**. Kontrola len stiahne dva verejné súbory
+  z repa, nič o tebe ani o počítačoch sa neposiela.
+* Novú verziu vydáš zvýšením čísla v súbore `VERSION` (a pri zmene firmvéru `FW_VERSION`
+  v `pwkey.ino`) a pushnutím do `main`.
+
 ## 3. Mac klient v termináli
 
 ```bash

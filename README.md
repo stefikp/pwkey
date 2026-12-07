@@ -36,6 +36,7 @@ from the Mac gets typed on the target computer, exactly, with the right keyboard
 - ⚡ **Instant repeat**: the app keeps the connection open, so the next password types immediately.
 - 🔒 **Nothing stored on the device**: the password lives only in the Arduino's RAM and is wiped after typing.
 - 🌍 **English or Slovak UI**: English by default, switch in Settings.
+- 🔄 **Update check**: tells you when a new app or Arduino firmware version is on GitHub and updates the app in one click.
 - 🧪 **Tested without hardware**: the firmware is compiled and simulated on the Mac.
 
 ## How it works
@@ -116,6 +117,20 @@ Good to know:
   Saved commands are stored unencrypted, so don't save commands that contain passwords.
 - While the app is open it **holds the serial port**. Quit it before uploading firmware from
   Arduino IDE or using the command-line client.
+
+## Updates
+
+pwkey checks GitHub for a new version when it starts (and every 12 hours while it runs).
+You can also use **pwkey → Check for Updates…** or the button in **Settings → General**.
+
+- **New app version:** a blue bar appears at the top of the window. **What's new** shows the
+  latest changes, **Update** runs `git pull` in the folder the app was built from, rebuilds the
+  app and restarts it. If the app was not built from a git clone, **Download** opens this page.
+- **New Arduino firmware:** an orange bar tells you which version the Arduino has and which is
+  available. Quit pwkey and upload `firmware/pwkey/pwkey.ino` with Arduino IDE
+  (see [Flash the firmware](#1-flash-the-firmware)).
+- Turn off automatic checks in **Settings → General**. The check only downloads two public
+  files from this repository; nothing about you or your computers is sent.
 
 ## Command-line client
 
@@ -219,8 +234,12 @@ Regenerate the screenshot (uses demo data, needs no Arduino):
 
 ```bash
 mac/build_app.sh && PWKEY_DEMO=1 PWKEY_SNAPSHOT="$PWD/docs/pwkey-app.png" \
-  build/pwkey.app/Contents/MacOS/pwkey -lang en -user admin
+  build/pwkey.app/Contents/MacOS/pwkey -lang en -user admin -sep tab -end enter -cmdEnter YES -layout MACSK
 ```
+
+**Releasing a new version:** raise the number in `VERSION` (app) and, if the firmware changed,
+`FW_VERSION` in `firmware/pwkey/pwkey.ino`, then push to `main`. Installed apps will offer the
+update. Commits that don't change `VERSION` (e.g. documentation) don't trigger it.
 
 ### Project layout
 
@@ -232,6 +251,7 @@ mac/build_app.sh && PWKEY_DEMO=1 PWKEY_SNAPSHOT="$PWD/docs/pwkey-app.png" \
 | `mac/pwkey.py` | command-line client and the app's helper process (Python standard library only) |
 | `mac/app/` | SwiftUI source of pwkey.app |
 | `mac/build_app.sh` | builds and installs pwkey.app |
+| `VERSION` | app version, used by the update check |
 | `tools/` | layout generator and macOS layout dump |
 | `tests/` | hardware-free tests |
 

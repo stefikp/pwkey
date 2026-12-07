@@ -122,6 +122,139 @@ final class Backend: @unchecked Sendable {  // stav mení len sériová fronta `
     }
 }
 
+// MARK: - kontrola novej verzie
+
+/// Porovná verzie "1.10" > "1.9".
+func isNewer(_ a: String, than b: String) -> Bool {
+    let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
+    for i in 0..<max(x.count, y.count) {
+        let l = i < x.count ? x[i] : 0, r = i < y.count ? y[i] : 0
+        if l != r { return l > r }
+    }
+    return false
+}
+
+/// Zistí na GitHube najnovšiu verziu appky (súbor VERSION) a firmvéru (FW_VERSION v pwkey.ino)
+/// a vie appku aktualizovať: git pull + mac/build_app.sh v priečinku, z ktorého bola zostavená.
+@MainActor
+final class Updater: ObservableObject {
+    static let repo = URL(string: "https://github.com/stefikp/pwkey")!
+    static let changes = URL(string: "https://github.com/stefikp/pwkey/commits/main")!
+    static let firmwareHelp = URL(string: "https://github.com/stefikp/pwkey#1-flash-the-firmware")!
+    private static let raw = "https://raw.githubusercontent.com/stefikp/pwkey/main/"
+
+    let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+    let commit = Bundle.main.infoDictionary?["PwkeyCommit"] as? String ?? "?"
+    private let sourceDir = Bundle.main.infoDictionary?["PwkeySourceDir"] as? String
+
+    @Published var latest: String?          // novšia verzia appky, ak je
+    @Published var latestFirmware: String?  // najnovší firmvér na GitHube
+    @Published var deviceFirmware: String?  // firmvér v pripojenom Arduine
+    @Published var updating = false
+    @Published var updateError: String?
+
+    /// Aktualizovať sa dá len z git klonu (inak treba stiahnuť z GitHubu).
+    var canSelfUpdate: Bool {
+        guard let d = sourceDir else { return false }
+        return FileManager.default.fileExists(atPath: d + "/.git")
+    }
+
+    var firmwareOutdated: Bool {
+        guard let fw = latestFirmware, let dev = deviceFirmware else { return false }
+        return isNewer(fw, than: dev)
+    }
+
+    private func fetch(_ path: String) async -> String? {
+        var req = URLRequest(url: URL(string: Self.raw + path)!)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = 15
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// manual = z menu / nastavení: výsledok ukáže aj vtedy, keď je všetko aktuálne.
+    func check(manual: Bool) async {
+        guard !demoMode else { return }
+        let v = await fetch("VERSION")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let ino = await fetch("firmware/pwkey/pwkey.ino"),
+           let r = ino.range(of: #"#define\s+FW_VERSION\s+"([0-9.]+)""#, options: .regularExpression) {
+            latestFirmware = String(ino[r]).split(separator: "\"")[1].description
+        }
+        guard let v, !v.isEmpty else {
+            if manual {
+                alert(L("Could not check for updates", "Nepodarilo sa overiť novú verziu"),
+                      L("GitHub is not reachable. Check the internet connection.",
+                        "GitHub nie je dostupný. Skontroluj pripojenie na internet."))
+            }
+            return
+        }
+        latest = isNewer(v, than: current) ? v : nil
+        if manual && latest == nil {
+            alert(L("pwkey is up to date", "pwkey je aktuálny"),
+                  L("You have the latest version \(current).", "Máš najnovšiu verziu \(current)."))
+        }
+    }
+
+    func update() {
+        guard let dir = sourceDir, canSelfUpdate, !updating else { return }
+        updating = true
+        updateError = nil
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = ["-c", "set -e; cd \"$1\"; git pull --ff-only; mac/build_app.sh", "pwkey-update", dir]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = pipe
+        let output = OutputBuffer()
+        pipe.fileHandleForReading.readabilityHandler = { h in output.append(h.availableData) }
+        p.terminationHandler = { proc in
+            pipe.fileHandleForReading.readabilityHandler = nil
+            let ok = proc.terminationStatus == 0
+            let tail = output.text.split(separator: "\n").suffix(6).joined(separator: "\n")
+            Task { @MainActor in
+                self.updating = false
+                if ok {
+                    Self.relaunch()
+                } else {
+                    self.updateError = L("Update failed:", "Aktualizácia zlyhala:") + "\n" + tail
+                }
+            }
+        }
+        do {
+            try p.run()
+        } catch {
+            updating = false
+            updateError = error.localizedDescription
+        }
+    }
+
+    /// Spustí novú verziu z ~/Applications a túto ukončí.
+    static func relaunch() {
+        let app = NSHomeDirectory() + "/Applications/pwkey.app"
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = ["-c", "sleep 1; /usr/bin/open \"$1\"", "pwkey-relaunch", app]
+        try? p.run()
+        NSApp.terminate(nil)
+    }
+
+    private func alert(_ title: String, _ text: String) {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = text
+        a.runModal()
+    }
+}
+
+/// Výstup procesu zbieraný z iného vlákna.
+final class OutputBuffer: @unchecked Sendable {
+    private var data = Data()
+    private let lock = NSLock()
+    func append(_ d: Data) { lock.lock(); data.append(d); lock.unlock() }
+    var text: String { lock.lock(); defer { lock.unlock() }; return String(decoding: data, as: UTF8.self) }
+}
+
 // MARK: - voľby a uložené mená
 
 enum Names {
@@ -235,6 +368,7 @@ struct CodeEditor: NSViewRepresentable {
 
 struct ContentView: View {
     let backend: Backend
+    @ObservedObject var updater: Updater
 
     @AppStorage("user") private var user = ""
     @AppStorage(Names.key) private var names = ""
@@ -275,6 +409,7 @@ struct ContentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            banners
             Form {
                 HStack(spacing: 6) {
                     TextField(L("User:", "Meno:"), text: $user, prompt: Text(L("e.g. admin", "napr. admin")))
@@ -420,6 +555,7 @@ struct ContentView: View {
             focus = user.isEmpty ? .user : .password
             if demoMode {
                 focus = nil
+                updater.latest = ProcessInfo.processInfo.environment["PWKEY_DEMO_LATEST"]
                 password = "Il1|O0#x-Demo42!"
                 command = "sudo softwareupdate --list"
                 result = (true, L("Typed: user “admin” + Tab + password (16 characters) + Enter.",
@@ -427,6 +563,55 @@ struct ContentView: View {
             }
         }
         .task { await pollStatus() }
+        .task { await checkForUpdatesPeriodically() }
+    }
+
+    @ViewBuilder private var banners: some View {
+        if let v = updater.latest {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.down.circle.fill").foregroundStyle(.blue).font(.title3)
+                Text(L("Version \(v) is available (you have \(updater.current)).",
+                       "Je dostupná verzia \(v) (máš \(updater.current))."))
+                Spacer()
+                if updater.updating {
+                    ProgressView().controlSize(.small)
+                    Text(L("Updating…", "Aktualizujem…")).foregroundStyle(.secondary)
+                } else {
+                    Button(L("What's new", "Čo je nové")) { NSWorkspace.shared.open(Updater.changes) }
+                    if updater.canSelfUpdate {
+                        Button(L("Update", "Aktualizovať")) { updater.update() }
+                            .buttonStyle(.borderedProminent)
+                            .help(L("Downloads the new version (git pull), rebuilds and restarts pwkey.",
+                                    "Stiahne novú verziu (git pull), zostaví ju a reštartuje pwkey."))
+                    } else {
+                        Button(L("Download", "Stiahnuť")) { NSWorkspace.shared.open(Updater.repo) }
+                    }
+                }
+            }
+            .padding(10)
+            .background(Color.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        }
+        if let e = updater.updateError {
+            Text(e)
+                .font(.system(.callout, design: .monospaced))
+                .foregroundStyle(.red)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if updater.firmwareOutdated, let fw = updater.latestFirmware, let dev = updater.deviceFirmware {
+            HStack(spacing: 10) {
+                Image(systemName: "cpu").foregroundStyle(.orange).font(.title3)
+                Text(L("Arduino firmware \(fw) is available (the Arduino has \(dev)). "
+                        + "Quit pwkey and upload firmware/pwkey/pwkey.ino with Arduino IDE.",
+                       "Je dostupný firmvér \(fw) (Arduino má \(dev)). "
+                        + "Zavri pwkey a nahraj firmware/pwkey/pwkey.ino cez Arduino IDE."))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(L("How to", "Návod")) { NSWorkspace.shared.open(Updater.firmwareHelp) }
+            }
+            .padding(10)
+            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        }
     }
 
     private var mainTitle: String {
@@ -454,6 +639,15 @@ struct ContentView: View {
         }
     }
 
+    private func checkForUpdatesPeriodically() async {
+        while !Task.isCancelled {
+            if UserDefaults.standard.object(forKey: "autoUpdateCheck") as? Bool ?? true {
+                await updater.check(manual: false)
+            }
+            try? await Task.sleep(nanoseconds: 12 * 3600 * 1_000_000_000)
+        }
+    }
+
     private func pollStatus() async {
         while !Task.isCancelled {
             if !busy {
@@ -461,6 +655,7 @@ struct ContentView: View {
                 if !busy {
                     apply(resp)
                     if resp["ok"] as? Bool == true, let m = resp["msg"] as? String { statusText = m }
+                    if let fw = resp["fw"] as? String { updater.deviceFirmware = fw }
                 }
             }
             let seconds: UInt64 = connected == true ? 5 : 2
@@ -510,6 +705,8 @@ struct ContentView: View {
 // MARK: - nastavenia (⌘,)
 
 struct SettingsView: View {
+    @ObservedObject var updater: Updater
+    @AppStorage("autoUpdateCheck") private var autoUpdateCheck = true
     @AppStorage(Names.key) private var names = ""
     @AppStorage(Snippets.key) private var snippets = "[]"
     @AppStorage("lang") private var lang = "en"
@@ -522,6 +719,16 @@ struct SettingsView: View {
                     Text("Slovenčina").tag("sk")
                 }
                 .pickerStyle(.radioGroup)
+                Divider()
+                LabeledContent(L("Version:", "Verzia:")) {
+                    Text("\(updater.current) (\(updater.commit))").textSelection(.enabled)
+                }
+                if let fw = updater.deviceFirmware {
+                    LabeledContent(L("Arduino firmware:", "Firmvér Arduina:")) { Text(fw) }
+                }
+                Toggle(L("Check for updates automatically", "Automaticky kontrolovať novú verziu"),
+                       isOn: $autoUpdateCheck)
+                Button(L("Check now", "Skontrolovať teraz")) { Task { await updater.check(manual: true) } }
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -668,14 +875,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct PwkeyApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    @StateObject private var updater = Updater()
 
     var body: some Scene {
         Window("pwkey", id: "main") {
-            ContentView(backend: delegate.backend)
+            ContentView(backend: delegate.backend, updater: updater)
         }
         .windowResizability(.contentSize)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button(L("Check for Updates…", "Skontrolovať novú verziu…")) {
+                    Task { await updater.check(manual: true) }
+                }
+            }
+        }
         Settings {
-            SettingsView()
+            SettingsView(updater: updater)
         }
     }
 }
