@@ -233,8 +233,11 @@ Choose the layout that is set **on the target computer**:
 
 Optional. If you type the same computer's password more than once, save it:
 
-1. Fill in **User** and **Password**, click **Save password…** and enter a computer name (e.g. `MacBook-042`).
-2. Next time pick the computer from **Saved passwords**. macOS asks for **Touch ID** (or your Mac
+1. Fill in **User** and **Password** and click **Save password…**. Keep the suggested user name,
+   or enter a computer name instead (e.g. `MacBook-042`).
+   You can also save a password for a name in **Settings → Names**: select it and click **Password…**.
+2. Next time pick it from **Saved passwords**, or pick the user name from the arrow next to **User**
+   (names with a saved password have a 🔑). macOS asks for **Touch ID** (or your Mac
    password), then pwkey fills in the user and password. The date shows when it was saved.
 3. Manage them in **Settings → Passwords**: see the list, delete one, and choose when old ones are
    **deleted automatically** (7, 30 (default), 90 days, 1 year or never). Handy when passwords rotate.

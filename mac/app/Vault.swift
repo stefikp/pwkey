@@ -132,6 +132,8 @@ final class VaultStore: ObservableObject {
         items = Vault.list()
     }
 
+    func has(_ name: String) -> Bool { items.contains { $0.name == name } }
+
     func save(name: String, user: String, password: String) throws {
         try Vault.save(name: name, user: user, password: password)
         reload()

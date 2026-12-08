@@ -101,8 +101,11 @@ do Docku). Treba len Xcode Command Line Tools. Po zmene `pwkey.py` spusti skript
 * Polia sa po odoslaní **nemažú**, takže to isté môžeš poslať znova alebo len prepísať heslo.
   Heslo sa samo nikam neukladá: po zatvorení okna zmizne, ak ho neuložíš (nižšie).
 * **Uložené heslá** (voliteľné, v angličtine Computer → Saved passwords a Save password…):
-  * Vyplň Meno a Heslo, stlač **Uložiť heslo…** a zadaj názov počítača (napr. `MacBook-042`).
-  * Nabudúce vyber počítač v **Počítač → Uložené heslá**. macOS si vypýta **Touch ID**
+  * Vyplň Meno a Heslo a stlač **Uložiť heslo…**. Nechaj navrhnuté meno, alebo ho prepíš
+    na názov počítača (napr. `MacBook-042`). Heslo k menu uložíš aj v **Settings → Mená**:
+    vyber meno a stlač **Heslo…**.
+  * Nabudúce ho vyber v **Počítač → Uložené heslá** alebo rovno šípkou vedľa poľa **Meno**
+    (mená s uloženým heslom majú 🔑). macOS si vypýta **Touch ID**
     (alebo heslo k Macu) a až potom pwkey vyplní meno a heslo. Vedľa je dátum uloženia.
   * V **Settings → Heslá** ich vidíš a zmažeš a nastavíš, po koľkých dňoch sa staré heslá
     **samy zmažú** (7, 30 – predvolene, 90 dní, 1 rok alebo nikdy). Hodí sa, keď sa heslá menia.

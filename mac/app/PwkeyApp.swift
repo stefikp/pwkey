@@ -485,9 +485,14 @@ struct ContentView: View {
                         .focused($focus, equals: .user)
                     Menu {
                         ForEach(nameList, id: \.self) { n in
-                            Button(n) {
-                                user = n
-                                focus = .password
+                            if vault.has(n) {
+                                // meno s uloženým heslom: po Touch ID vyplní aj heslo
+                                Button { unlock(n) } label: { Label(n, systemImage: "key.fill") }
+                            } else {
+                                Button(n) {
+                                    user = n
+                                    focus = .password
+                                }
                             }
                         }
                         if !nameList.isEmpty { Divider() }
@@ -704,10 +709,11 @@ struct ContentView: View {
                 " Po \(days) dňoch sa samo zmaže (viď Nastavenia).")
             : ""
         alert.informativeText = L(
-            "The user and password are stored encrypted in the macOS Keychain. Loading them needs Touch ID or your Mac password. A saved password with the same name is replaced.",
-            "Meno a heslo sa uložia šifrovane do kľúčenky macOS. Načítať ich pôjde len cez Touch ID alebo heslo k Macu. Uložené heslo s rovnakým názvom sa nahradí.") + keep
+            "Save it under the user name (then picking that name fills in the password too) or under a computer name. The user and password are stored encrypted in the macOS Keychain; loading them needs Touch ID or your Mac password. A saved password with the same name is replaced.",
+            "Ulož ho pod menom (potom výber mena vyplní aj heslo) alebo pod názvom počítača. Meno a heslo sa uložia šifrovane do kľúčenky macOS; načítať ich pôjde len cez Touch ID alebo heslo k Macu. Uložené heslo s rovnakým názvom sa nahradí.") + keep
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         field.placeholderString = L("Computer name, e.g. MacBook-042", "Názov počítača, napr. MacBook-042")
+        field.stringValue = userT  // predvolene k menu; dá sa prepísať na názov počítača
         alert.accessoryView = field
         alert.addButton(withTitle: L("Save", "Uložiť"))
         alert.addButton(withTitle: L("Cancel", "Zrušiť"))
@@ -898,6 +904,7 @@ struct ContentView: View {
 
 struct SettingsView: View {
     @ObservedObject var updater: Updater
+    @ObservedObject private var vault = VaultStore.shared
     @AppStorage("autoUpdateCheck") private var autoUpdateCheck = true
     @AppStorage(Names.key) private var names = ""
     @AppStorage(Snippets.key) private var snippets = "[]"
@@ -936,13 +943,19 @@ struct SettingsView: View {
             .tabItem { Label(L("General", "Všeobecné"), systemImage: "gearshape") }
             ListEditor(
                 info: L("Every user name you send is added here automatically, most recent first. "
-                        + "Pick one in the window with the arrow next to the User field.",
+                        + "Pick one in the window with the arrow next to the User field. "
+                        + "Names with 🔑 have a saved password: picking them fills it in after Touch ID. "
+                        + "Select a name and click Password… to save one.",
                         "Každé odoslané meno sa sem pridá samo, naposledy použité je navrchu. "
-                        + "V okne ich vyberieš šípkou vedľa poľa Meno."),
+                        + "V okne ich vyberieš šípkou vedľa poľa Meno. "
+                        + "Mená s 🔑 majú uložené heslo: ich výber ho po Touch ID vyplní. "
+                        + "Heslo k menu uložíš tlačidlom Heslo…."),
                 placeholder: L("New user name", "Nové meno"),
                 items: Binding(get: { Names.decode(names) }, set: { names = Names.encode($0) }),
                 add: { names = Names.remember($0, in: names) },
-                title: { $0 })
+                title: { vault.has($0) ? "🔑 \($0)" : $0 },
+                extraTitle: L("Password…", "Heslo…"),
+                extra: savePassword(forName:))
                 .tabItem { Label(L("Names", "Mená"), systemImage: "person") }
             ListEditor(
                 info: L("Save commands in the window with Save and pick them with Saved. "
@@ -959,6 +972,35 @@ struct SettingsView: View {
         }
         .id(lang)
         .frame(width: 460)
+    }
+}
+
+extension SettingsView {
+    /// Uloží heslo k vybranému menu (Nastavenia → Mená).
+    func savePassword(forName name: String) {
+        let alert = NSAlert()
+        alert.messageText = vault.has(name)
+            ? L("Change the saved password for “\(name)”", "Zmeniť uložené heslo pre „\(name)“")
+            : L("Save a password for “\(name)”", "Uložiť heslo pre „\(name)“")
+        alert.informativeText = L(
+            "Stored encrypted in the macOS Keychain. Picking “\(name)” in the window then fills in the password after Touch ID or your Mac password.",
+            "Uloží sa šifrovane do kľúčenky macOS. Výber mena „\(name)“ v okne potom vyplní aj heslo po Touch ID alebo hesle k Macu.")
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = L("Password", "Heslo")
+        alert.accessoryView = field
+        alert.addButton(withTitle: L("Save", "Uložiť"))
+        alert.addButton(withTitle: L("Cancel", "Zrušiť"))
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let pw = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !pw.isEmpty else { return }
+        do {
+            try vault.save(name: name, user: name, password: pw)
+        } catch {
+            let err = NSAlert()
+            err.messageText = error.localizedDescription
+            err.runModal()
+        }
     }
 }
 
@@ -1031,6 +1073,8 @@ struct ListEditor: View {
     @Binding var items: [String]
     let add: (String) -> Void
     let title: (String) -> String
+    var extraTitle: String? = nil
+    var extra: ((String) -> Void)? = nil
     @State private var newItem = ""
     @State private var selection: String?
     @AppStorage("lang") private var lang = "en"
@@ -1057,6 +1101,10 @@ struct ListEditor: View {
                 Button(L("Add", "Pridať"), action: addItem)
                     .disabled(newItem.trimmingCharacters(in: .whitespaces).isEmpty)
                 Spacer()
+                if let extraTitle, let extra {
+                    Button(extraTitle) { if let s = selection { extra(s) } }
+                        .disabled(selection == nil)
+                }
                 Button(L("Delete", "Zmazať"), action: removeSelected)
                     .disabled(selection == nil)
             }
