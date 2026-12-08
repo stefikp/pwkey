@@ -511,7 +511,8 @@ struct ContentView: View {
                 HStack(spacing: 6) {
                     Group {
                         if reveal {
-                            TextField(L("Password:", "Heslo:"), text: $password)
+                            // písmo meniť len v poli, nie v popise „Heslo:“ vľavo
+                            TextField(text: $password) { Text(L("Password:", "Heslo:")).font(.body) }
                                 .font(.system(.body, design: .monospaced))
                         } else {
                             SecureField(L("Password:", "Heslo:"), text: $password)
@@ -635,6 +636,7 @@ struct ContentView: View {
                 focus = nil
                 updater.latest = ProcessInfo.processInfo.environment["PWKEY_DEMO_LATEST"]
                 password = "Il1|O0#x-Demo42!"
+                reveal = ProcessInfo.processInfo.environment["PWKEY_DEMO_REVEAL"] == "1"
                 command = "sudo softwareupdate --list"
                 result = (true, L("Typed: user “admin” + Tab + password (16 characters) + Enter.",
                                   "Napísané: meno „admin“ + Tab + heslo (16 znakov) + Enter."))
